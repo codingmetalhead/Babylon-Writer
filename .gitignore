@@ -11,3 +11,7 @@ recent_projects.json
 .idea/
 .DS_Store
 Thumbs.db
+
+# Recurso de la aplicación
+source/babylon.ico
+source/babylon-logo.png
