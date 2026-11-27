@@ -1,8 +1,8 @@
-<p align="center">
-  <img src="source/babylon-banner.png" alt="Babylon Logo" width="600">
-</p>
-
 # Babylon
+
+<p align="center">
+  <img src="source/babylon-banner.png" alt="Babylon Banner" width="100%">
+</p>
 
 > **Babylon** *(Pre-Alpha)* — Un editor de texto ambicioso para hacer *worldbuilding* y creación de historias complejas, organización y visualización del mundo mediante una torre de Babilonia hecha desde sus cimientos con hojas de papel que tú mismo escribes.
 
