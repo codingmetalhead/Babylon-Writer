@@ -1,0 +1,9 @@
+# Editor de Novelas Ligeras
+
+Editor de escritorio en Rust (`eframe` / `egui`) pensado para escribir novelas ligeras y organizar proyectos en un espacio de trabajo con **story**, **characters** y **worldbuilding**, pestañas abiertas y vista de página con formato ajustable.
+
+## Compilación y ejecución
+
+```bash
+cargo run --release
+Uso y formatoProyectos .novel: guarda todo el proyecto (capítulos, personajes, worldbuilding, pestañas abiertas y formato de página) en un único archivo .novel con firma propia (novel_format.rs).Proyectos recientes: guarda automáticamente las rutas recientes en recent_projects.json y filtra archivos que ya no existan.Fuentes personalizadas: coloca archivos .ttf o .otf dentro de la carpeta fonts/.Formato del documento: ajusta tamaños de fuente para canvas, título y descripción/subtítulo, márgenes, interlineado, sangría y alineaciones (y mantiene compatibilidad al abrir archivos de texto heredados con <archivo>.formato.json).Alineación por párrafo: coloca :i: (izquierda), :c: (centro), :d: (derecha) o :j: (justificado) al inicio de un párrafo.Estilos en línea: usa **negrita**, //cursiva//, __subrayado__ y ~~tachado~~ dentro de un párrafo.Saltos de página: escribe === en su propia línea para forzar un salto de página.Exportar texto limpio: genera una copia sin marcas de formato, alineación ni saltos de página para publicar o pegar en otro lugar.Atajos de tecladoAtajoAcciónCtrl + N / Ctrl + O / Ctrl + SNuevo / Abrir / GuardarCtrl + Shift + SGuardar comoCtrl + MExportar texto limpioCtrl + L / Ctrl + E / Ctrl + R / Ctrl + JAlineación izquierda / centro / derecha / justificadaTabSangría manualCtrl + GInsertar raya (—)Ctrl + 1 .. Ctrl + 4Insertar 「」, 『』, «», …Ctrl + EnterInsertar salto de página (===)Ctrl + Shift + EnterInsertar separador de escenaCtrl + +/- o Ctrl + ruedaAjustar zoom de la hojaF11 / EscEntrar o salir del modo concentración

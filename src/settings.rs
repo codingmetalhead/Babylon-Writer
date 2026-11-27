@@ -1,0 +1,413 @@
+use eframe::egui::{pos2, vec2, Color32, FontFamily, FontId, Pos2, Vec2};
+use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
+
+/// Píxeles por milímetro a zoom 100 % (96 dpi).
+pub const PX_PER_MM: f32 = 96.0 / 25.4;
+
+/// Tamaños de hoja predefinidos: (nombre, ancho mm, alto mm).
+pub const PAGE_PRESETS: &[(&str, f32, f32)] = &[
+    ("Bunko (A6)", 105.0, 148.0),
+    ("Tankōbon (B6)", 128.0, 182.0),
+    ("A5", 148.0, 210.0),
+    ("A4", 210.0, 297.0),
+    ("Carta", 215.9, 279.4),
+];
+
+#[derive(Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub enum StartScreen {
+    Home,
+    NewTemplate,
+    NameProject,
+    Editor,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum WorkbenchSection {
+    Story,
+    Characters,
+    Worldbuilding,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct OpenTab {
+    pub section: WorkbenchSection,
+    pub index: usize,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct ChapterItem {
+    pub index: usize,
+    pub title: String,
+    pub text: String,
+}
+
+impl ChapterItem {
+    pub fn new(index: usize, title: String, text: String) -> Self {
+        Self {
+            index,
+            title,
+            text,
+        }
+    }
+
+    pub fn display_name(&self) -> String {
+        let clean = self.title.trim();
+        if clean.is_empty() {
+            format!("Chapter {}", self.index)
+        } else {
+            format!("Chapter {} : {clean}", self.index)
+        }
+    }
+
+    pub fn set_from_input(&mut self, raw: &str) {
+        let trimmed = raw.trim();
+        let prefix = format!("Chapter {} :", self.index);
+        if let Some(rest) = trimmed.strip_prefix(&prefix) {
+            self.title = rest.trim().to_owned();
+        } else if let Some((_, after_colon)) = trimmed.split_once(':') {
+            self.title = after_colon.trim().to_owned();
+        } else {
+            self.title = trimmed.to_owned();
+        }
+    }
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct WorkbenchEntry {
+    pub index: usize,
+    pub label_prefix: String,
+    pub title: String,
+    pub text: String,
+}
+
+impl WorkbenchEntry {
+    pub fn new(index: usize, label_prefix: &str, title: String, text: String) -> Self {
+        Self {
+            index,
+            label_prefix: label_prefix.to_owned(),
+            title,
+            text,
+        }
+    }
+
+    pub fn display_name(&self) -> String {
+        let clean = self.title.trim();
+        if clean.is_empty() {
+            format!("{} {}", self.label_prefix, self.index)
+        } else {
+            format!("{} {} : {clean}", self.label_prefix, self.index)
+        }
+    }
+
+    pub fn set_from_input(&mut self, raw: &str) {
+        let trimmed = raw.trim();
+        let prefix = format!("{} {} :", self.label_prefix, self.index);
+        if let Some(rest) = trimmed.strip_prefix(&prefix) {
+            self.title = rest.trim().to_owned();
+        } else if let Some((_, after_colon)) = trimmed.split_once(':') {
+            self.title = after_colon.trim().to_owned();
+        } else {
+            self.title = trimmed.to_owned();
+        }
+    }
+}
+
+pub fn character_sheet_template(index: usize) -> String {
+    format!(
+        "CHARACTER SHEET #{index}\n\n\
+         Nombre completo:\n\
+         Alias / Apodo:\n\
+         Edad / Rol:\n\
+         Afiliación:\n\n\
+         Apariencia:\n\n\n\
+         Personalidad:\n\n\n\
+         Habilidades / Fortalezas:\n\n\n\
+         Debilidades / Conflictos:\n\n\n\
+         Trasfondo / Notas:\n"
+    )
+}
+
+pub fn worldbuilding_template(index: usize) -> String {
+    format!(
+        "WORLDBUILDING ENTRY #{index}\n\n\
+         Tipo (Lugar / Facción / Sistema / Objeto):\n\
+         Región / Ubicación:\n\n\
+         Resumen:\n\n\n\
+         Reglas o características clave:\n\n\n\
+         Historia / Conexiones con la trama:\n"
+    )
+}
+
+#[derive(Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub enum Alignment {
+    Left,
+    Center,
+    Right,
+    Justify,
+}
+
+impl Alignment {
+    pub const ALL: [Alignment; 4] = [Self::Left, Self::Center, Self::Right, Self::Justify];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Left => "Izquierda",
+            Self::Center => "Centro",
+            Self::Right => "Derecha",
+            Self::Justify => "Justificado",
+        }
+    }
+
+    /// Marca al inicio de un párrafo que cambia solo su alineación.
+    pub fn marker(self) -> &'static str {
+        match self {
+            Self::Left => ":i:",
+            Self::Center => ":c:",
+            Self::Right => ":d:",
+            Self::Justify => ":j:",
+        }
+    }
+}
+
+/// Alineación vertical del texto dentro de cada hoja.
+#[derive(Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub enum VAlign {
+    Top,
+    Middle,
+    Bottom,
+}
+
+impl VAlign {
+    pub const ALL: [VAlign; 3] = [Self::Top, Self::Middle, Self::Bottom];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Top => "Arriba",
+            Self::Middle => "Centro",
+            Self::Bottom => "Abajo",
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub enum Paper {
+    White,
+    Cream,
+    Dark,
+}
+
+impl Paper {
+    pub fn colors(self) -> (Color32, Color32) {
+        // (hoja, tinta)
+        match self {
+            Self::White => (
+                Color32::from_rgb(252, 252, 252),
+                Color32::from_rgb(25, 25, 25),
+            ),
+            Self::Cream => (
+                Color32::from_rgb(244, 236, 216),
+                Color32::from_rgb(50, 40, 30),
+            ),
+            Self::Dark => (
+                Color32::from_rgb(30, 28, 30),
+                Color32::from_rgb(225, 220, 220),
+            ),
+        }
+    }
+}
+
+/// Formato del documento. Se guarda dentro del proyecto `.novel` (y en `<archivo>.formato.json` al abrir legacy).
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PageFormat {
+    // Hoja (mm)
+    pub width: f32,
+    pub height: f32,
+    pub margin_top: f32,
+    pub margin_bottom: f32,
+    pub margin_left: f32,
+    pub margin_right: f32,
+    // Texto (canvas, título y descripción/subtítulo)
+    pub font: Option<String>,
+    pub font_size: f32,
+    pub title_font_size: f32,
+    pub subtitle_font_size: f32,
+    pub line_spacing: f32,
+    pub letter_spacing: f32,
+    pub paragraph_indent: f32, // mm, medida de la sangría de primera línea
+    pub auto_indent: bool,     // si es false, la sangría solo sale al pulsar Tab
+    pub alignment: Alignment,
+    pub valign: VAlign,
+    // Zonas de la hoja: 1) cabecera/título, 2) banda bajo el título, 4) pie de página.
+    pub header: String,
+    pub header_align: Alignment,
+    pub subtitle: String,
+    pub subtitle_align: Alignment,
+    pub footer: String,
+    pub footer_align: Alignment,
+    pub header_on_first: bool,
+}
+
+impl Default for PageFormat {
+    fn default() -> Self {
+        Self {
+            width: 148.0,
+            height: 210.0,
+            margin_top: 24.0,
+            margin_bottom: 22.0,
+            margin_left: 18.0,
+            margin_right: 18.0,
+            font: None,
+            font_size: 12.0,
+            title_font_size: 22.0,
+            subtitle_font_size: 16.0,
+            line_spacing: 1.5,
+            letter_spacing: 0.0,
+            paragraph_indent: 8.0,
+            auto_indent: false,
+            alignment: Alignment::Left,
+            valign: VAlign::Top,
+            header: String::new(),
+            header_align: Alignment::Center,
+            subtitle: String::new(),
+            subtitle_align: Alignment::Center,
+            footer: "{pagina}".into(),
+            footer_align: Alignment::Center,
+            header_on_first: true,
+        }
+    }
+}
+
+impl PageFormat {
+    /// Fuente elegida, o la predeterminada si no existe en esta PC.
+    pub fn font_id(&self, available: &[String], size: f32) -> FontId {
+        let family = match &self.font {
+            Some(name) if available.contains(name) => FontFamily::Name(name.as_str().into()),
+            _ => FontFamily::Proportional,
+        };
+        FontId::new(size, family)
+    }
+
+    /// Variante negrita de la fuente elegida: busca en `fonts/` un archivo cuyo
+    /// nombre empiece igual y contenga "bold" (p. ej. `Mincho-Bold.ttf`).
+    /// Si no existe, usa la misma fuente.
+    pub fn bold_font_id(&self, available: &[String], size: f32) -> FontId {
+        if let Some(name) = &self.font {
+            let base = name.to_lowercase();
+            let bold = available.iter().find(|a| {
+                let a = a.to_lowercase();
+                a != base && a.starts_with(&base) && a.contains("bold")
+            });
+            if let Some(b) = bold {
+                return FontId::new(size, FontFamily::Name(b.as_str().into()));
+            }
+        }
+        self.font_id(available, size)
+    }
+
+    /// Evita márgenes que dejen la hoja sin espacio para escribir y asegura que
+    /// título y descripción sean mayores que `font_size` (con título >= descripción).
+    pub fn sanitize(&mut self) {
+        self.width = self.width.clamp(60.0, 420.0);
+        self.height = self.height.clamp(80.0, 600.0);
+        let max_x = (self.width - 30.0) / 2.0;
+        let max_y = (self.height - 40.0) / 2.0;
+        self.margin_left = self.margin_left.clamp(0.0, max_x);
+        self.margin_right = self.margin_right.clamp(0.0, max_x);
+        self.margin_top = self.margin_top.clamp(0.0, max_y);
+        self.margin_bottom = self.margin_bottom.clamp(0.0, max_y);
+        self.font_size = self.font_size.clamp(8.0, 72.0);
+
+        let min_subtitle = (self.font_size + 1.0).clamp(9.0, 96.0);
+        self.subtitle_font_size = self.subtitle_font_size.clamp(min_subtitle, 96.0);
+
+        let min_title = (self.subtitle_font_size + 1.0)
+            .max(self.font_size + 2.0)
+            .clamp(10.0, 120.0);
+        self.title_font_size = self.title_font_size.clamp(min_title, 120.0);
+
+        self.line_spacing = self.line_spacing.clamp(1.0, 3.0);
+        self.paragraph_indent = self.paragraph_indent.clamp(0.0, 25.0);
+    }
+}
+
+/// Ajustes de pantalla (no cambian el documento).
+pub struct ViewSettings {
+    pub font_names: Vec<String>,
+    pub zoom: f32,
+    /// Si es true, ajusta la hoja para ocupar casi todo el alto visible con margen.
+    pub fit: bool,
+    pub paper: Paper,
+    pub show_panel: bool,
+    pub show_margins: bool,
+    pub drop_cap: bool,
+    pub focus_mode: bool,
+    // Panel de formato: acoplado a la derecha o flotando como ventana.
+    pub panel_floating: bool,
+    pub panel_pos: Pos2,
+    pub panel_dragging: bool,
+    pub panel_grab: Vec2,
+    // Menú inicial, secciones del workbench, tabs y flujo de proyecto.
+    pub start_screen: StartScreen,
+    pub new_project_name: String,
+    pub has_pages: bool,
+    pub workspace_empty: bool,
+    pub recent_files: Vec<PathBuf>,
+    pub chapters: Vec<ChapterItem>,
+    pub characters: Vec<WorkbenchEntry>,
+    pub worldbuilding: Vec<WorkbenchEntry>,
+    pub active_section: Option<WorkbenchSection>,
+    pub active_index: Option<usize>,
+    pub open_tabs: Vec<OpenTab>,
+}
+
+impl ViewSettings {
+    pub fn new(font_names: Vec<String>) -> Self {
+        Self {
+            font_names,
+            zoom: 1.0,
+            fit: true,
+            paper: Paper::Cream,
+            show_panel: true,
+            show_margins: false,
+            drop_cap: false,
+            focus_mode: false,
+            panel_floating: false,
+            panel_pos: pos2(200.0, 120.0),
+            panel_dragging: false,
+            panel_grab: vec2(70.0, 11.0),
+            start_screen: StartScreen::Home,
+            new_project_name: String::new(),
+            has_pages: true,
+            workspace_empty: false,
+            recent_files: Vec::new(),
+            chapters: Vec::new(),
+            characters: Vec::new(),
+            worldbuilding: Vec::new(),
+            active_section: None,
+            active_index: None,
+            open_tabs: Vec::new(),
+        }
+    }
+
+    pub fn shows_subtitle(&self) -> bool {
+        matches!(self.active_section, Some(WorkbenchSection::Story) | None)
+    }
+
+    pub fn shows_footer(&self) -> bool {
+        matches!(self.active_section, Some(WorkbenchSection::Story) | None)
+    }
+
+    pub fn effective_format(&self, base: &PageFormat) -> PageFormat {
+        let mut fmt = base.clone();
+        fmt.sanitize();
+        if !self.shows_subtitle() {
+            fmt.subtitle.clear();
+        }
+        if !self.shows_footer() {
+            fmt.footer.clear();
+        }
+        fmt
+    }
+}

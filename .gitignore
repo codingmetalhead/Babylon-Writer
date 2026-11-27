@@ -1,0 +1,13 @@
+# Compilación de Rust
+/target/
+**/*.rs.bk
+
+# Estado local de ejecución y proyectos recientes
+recent_projects.json
+*.novel.bak
+
+# Editores y sistema
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
