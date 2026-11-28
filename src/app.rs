@@ -374,7 +374,7 @@ impl NovelEditor {
                     let theme = self.view.theme;
                     let focused = pane == self.view.focused_pane;
                     let accent = crate::theme::color(theme.accent);
-                    let header_h = 24.0;
+                    let header_h = 20.0;
                     let header = egui::Rect::from_min_size(
                         pane_rect.min,
                         egui::vec2(pane_rect.width(), header_h),
@@ -401,14 +401,6 @@ impl NovelEditor {
                             crate::theme::color(theme.tab_bar)
                         },
                     );
-                    if focused {
-                        ui.painter().rect_stroke(
-                            pane_rect.shrink(0.5),
-                            5.0,
-                            egui::Stroke::new(1.5_f32, accent),
-                            egui::StrokeKind::Inside,
-                        );
-                    }
 
                     let header_resp = ui.interact(
                         header,
@@ -514,12 +506,20 @@ impl NovelEditor {
                         pane_view.zoom = self.view.pane_zoom[pane];
                         pane_view.fit = self.view.pane_fit[pane];
 
+                        let run_editor =
+                            |ui: &mut egui::Ui, doc: &mut Document, pview: &mut ViewSettings| {
+                                ui.set_clip_rect(body);
+                                ui.set_min_size(body.size());
+                                ui.set_max_size(body.size());
+                                ui::editor::show_in(ui, doc, pview, pane)
+                            };
+
                         let pages = if focused {
                             ui.scope_builder(
                                 egui::UiBuilder::new()
                                     .max_rect(body)
                                     .id_salt(("pane_body", pane)),
-                                |ui| ui::editor::show_in(ui, &mut self.doc, &mut pane_view, pane),
+                                |ui| run_editor(ui, &mut self.doc, &mut pane_view),
                             )
                             .inner
                         } else {
@@ -535,7 +535,7 @@ impl NovelEditor {
                                     egui::UiBuilder::new()
                                         .max_rect(body)
                                         .id_salt(("pane_body", pane)),
-                                    |ui| ui::editor::show_in(ui, &mut temp, &mut pane_view, pane),
+                                    |ui| run_editor(ui, &mut temp, &mut pane_view),
                                 )
                                 .inner;
                             self.store_item(
@@ -561,6 +561,15 @@ impl NovelEditor {
                             tr.empty_project_hint,
                             egui::FontId::proportional(12.0),
                             crate::theme::color(theme.muted),
+                        );
+                    }
+
+                    if focused {
+                        ui.painter().rect_stroke(
+                            pane_rect.shrink(1.0),
+                            5.0,
+                            egui::Stroke::new(2.0_f32, accent),
+                            egui::StrokeKind::Inside,
                         );
                     }
                 }

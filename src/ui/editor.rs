@@ -18,10 +18,10 @@ use std::collections::HashMap;
 /// que sobresalen un poco del margen (cursivas, comillas, espaciado entre letras).
 const PAD: i8 = 12;
 
-/// Margen vertical de respiro arriba y abajo para que la hoja no toque los bordes.
+/// Margen vertical máximo de respiro arriba y abajo para que la hoja no toque los bordes.
 const VERTICAL_BREATHING_MARGIN: f32 = 72.0;
 
-/// Margen horizontal mínimo de respiro a los lados de la hoja.
+/// Margen horizontal máximo de respiro a los lados de la hoja.
 const HORIZONTAL_BREATHING_MARGIN: f32 = 64.0;
 
 #[derive(Default, Clone)]
@@ -579,11 +579,16 @@ pub fn show_in(
         }
     }
 
+    let panel_h = ui.available_height().max(1.0);
+    let panel_w = ui.available_width().max(1.0);
+
     if view.fit {
         let natural_h = (doc.format.height * PX_PER_MM).max(1.0);
         let natural_w = (doc.format.width * PX_PER_MM).max(1.0);
-        let avail_h = (ui.available_height() - VERTICAL_BREATHING_MARGIN).max(80.0);
-        let avail_w = (ui.available_width() - HORIZONTAL_BREATHING_MARGIN).max(80.0);
+        let v_margin = (panel_h * 0.06).clamp(12.0, VERTICAL_BREATHING_MARGIN);
+        let h_margin = (panel_w * 0.06).clamp(12.0, HORIZONTAL_BREATHING_MARGIN);
+        let avail_h = (panel_h - v_margin).max(60.0);
+        let avail_w = (panel_w - h_margin).max(60.0);
         let zoom_h = avail_h / natural_h;
         let zoom_w = avail_w / natural_w;
         view.zoom = zoom_h.min(zoom_w).clamp(0.2, 3.0);
@@ -591,8 +596,12 @@ pub fn show_in(
 
     egui::ScrollArea::both()
         .id_salt(("editor_scroll", pane))
-        .auto_shrink(false)
+        .auto_shrink([false, false])
+        .max_width(panel_w)
+        .max_height(panel_h)
         .show(ui, |ui| {
+            ui.set_min_size(egui::vec2(panel_w, panel_h));
+
             let format = view.effective_format(&doc.format);
             let m = Metrics::new(&format, view.zoom);
             let (_, ink) = view.paper.colors();
@@ -626,21 +635,29 @@ pub fn show_in(
             let chapter_map = chapter_indices_by_page(&doc.text, count);
             let show_default_first = chapter_map.is_empty() && doc.format.header_on_first;
 
+            let content_h = count as f32 * (m.page_h + PAGE_GAP) + PAGE_GAP;
+            let y_offset = if content_h < panel_h {
+                (panel_h - content_h) * 0.5
+            } else {
+                0.0
+            };
+
             let area_size = egui::vec2(
                 ui.available_width().max(m.page_w + 2.0 * PAGE_GAP),
-                count as f32 * (m.page_h + PAGE_GAP) + PAGE_GAP,
+                content_h.max(panel_h),
             );
             let (area, background) = ui.allocate_exact_size(area_size, Sense::click());
             ui.painter().rect_filled(area, 0.0, workspace_bg);
             let x = area.center().x - m.page_w / 2.0;
-            let text_origin = egui::pos2(x + m.left, area.top() + PAGE_GAP + m.top);
+            let top_y = area.top() + y_offset;
+            let text_origin = egui::pos2(x + m.left, top_y + PAGE_GAP + m.top);
 
             background.context_menu(|ui| {
                 draw_page_context_menu(ui, &ctx, doc, pane, resource_md.as_deref());
             });
 
             for page in 0..count {
-                let y = area.top() + PAGE_GAP + page as f32 * (m.page_h + PAGE_GAP);
+                let y = top_y + PAGE_GAP + page as f32 * (m.page_h + PAGE_GAP);
                 let rect = Rect::from_min_size(egui::pos2(x, y), egui::vec2(m.page_w, m.page_h));
                 let has_chapter_header =
                     chapter_map.contains_key(&page) || (page == 0 && show_default_first);
@@ -736,7 +753,6 @@ pub fn show_in(
                                 );
                             }
                         }
-                    
                     }
                 }
             }
@@ -745,7 +761,7 @@ pub fn show_in(
             let pad = PAD as f32;
             let height = (count - 1) as f32 * (m.page_h + PAGE_GAP) + m.text_h;
             let text_rect = Rect::from_min_size(
-                egui::pos2(x + m.left - pad, area.top() + PAGE_GAP + m.top - pad),
+                egui::pos2(x + m.left - pad, top_y + PAGE_GAP + m.top - pad),
                 egui::vec2(m.text_w + 4.0 * pad, height + 2.0 * pad),
             );
             let mut layouter = |ui: &egui::Ui, text: &str, _wrap: f32| {

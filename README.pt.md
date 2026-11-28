@@ -14,21 +14,39 @@ O Babylon foi feito para escrever light novels e projetos de longo fôlego. Reú
 
 ## Primeiros passos
 
-1. **Instale:** Execute o instalador (inglês, espanhol ou português; não requer permissões de administrador) ou descompacte a versão portátil e abra o Babylon.
-2. **Escolha um projeto:** Na tela inicial, abra um projeto recente ou crie um novo.
+### 1. Instale
+
+Execute o instalador, ou descompacte a versão portátil e abra o Babylon. Não são necessárias permissões de administrador.
+
+1. **Escolha o idioma do instalador:** inglês, espanhol ou português.
+2. **Leia o acordo de licença.** O botão Next fica desabilitado até você aceitar.
+3. **Selecione "I accept the agreement"** e clique em **Next** para continuar.
 
 <p align="center">
-  <img src="source/examples/example_1.png" alt="Tela inicial Project Studio" width="80%">
+  <img src="source/examples/installation/en/installation_1.png" alt="Seleção do idioma do instalador" width="32%">
+  <img src="source/examples/installation/en/installation_2.png" alt="Acordo de licença, não aceito" width="32%">
+  <img src="source/examples/installation/en/installation_3.png" alt="Acordo de licença, aceito" width="32%">
 </p>
 
-3. **Escolha um modelo:** Projeto em branco, Light novel (primeiro capítulo, ficha do protagonista e entrada de mundo prontos) ou Bíblia do mundo (fichas de personagens e entradas de mundo). Depois dê um nome ao seu projeto.
+### 2. Escolha um projeto
+
+Na tela inicial, abra um projeto recente ou crie um novo.
 
 <p align="center">
-  <img src="source/examples/example_2.png" alt="Seleção de modelo" width="80%">
+  <img src="source/examples/usage/pt/example_1.png" alt="Tela inicial Project Studio" width="80%">
 </p>
 
-4. **Escolha seu idioma:** O Babylon inicia em inglês. Mude quando quiser em **Preferências**.
-5. **Escreva:** Escolha uma seção à esquerda, crie itens com `+` e comece a digitar. Salve com `Ctrl + S`.
+### 3. Escolha um modelo
+
+Projeto em branco, Light novel (primeiro capítulo, ficha do protagonista e entrada de mundo prontos) ou Bíblia do mundo (fichas de personagens e entradas de mundo). Depois dê um nome ao seu projeto.
+
+<p align="center">
+  <img src="source/examples/usage/pt/example_2.png" alt="Seleção de modelo" width="80%">
+</p>
+
+### 4. Escolha seu idioma e escreva
+
+O Babylon inicia em inglês. Mude quando quiser em **Preferências**. Depois escolha uma seção à esquerda, crie itens com `+` e comece a digitar. Salve com `Ctrl + S`.
 
 ## Como usar o Babylon
 
@@ -41,7 +59,7 @@ Seu projeto tem quatro seções: **Story**, **Characters**, **Worldbuilding** e 
 Escreva diretamente na página. Use o painel de formato à direita para ajustar tamanho da página e margens, fonte, tamanho, espaçamento entre linhas, espaçamento entre letras, recuo, alinhamento, cabeçalho e rodapé, e para ver suas estatísticas (páginas, palavras, caracteres).
 
 <p align="center">
-  <img src="source/examples/example_3.png" alt="Editor com página e painel de formato" width="100%">
+  <img src="source/examples/usage/pt/example_3.png" alt="Editor com página e painel de formato" width="100%">
 </p>
 
 Abra ou oculte os painéis laterais com os dois botões no canto superior direito da barra de menu:
@@ -73,7 +91,7 @@ No painel de formato você pode adicionar cabeçalho, subtítulo e rodapé. Este
 Mude a opção **Distribuição** na barra inferior para dividir o editor em dois painéis (lado a lado ou empilhados). Arraste abas entre os painéis, ou use o menu ⋮ de um painel para escolher qual aba ele mostra. Cada painel mantém seu próprio zoom; o zoom afeta o painel que está sob o cursor.
 
 <p align="center">
-  <img src="source/examples/example_4.png" alt="Dois painéis lado a lado" width="100%">
+  <img src="source/examples/usage/pt/example_4.png" alt="Dois painéis lado a lado" width="100%">
 </p>
 
 ### Alterne entre as visualizações
@@ -84,13 +102,13 @@ Use a barra vertical à esquerda:
 * **Board:** Veja seu projeto como um quadro de papéis ligados por fios. Use a roda do mouse para aproximar e afastar, e clique em um papel para ir até ele.
 
 <p align="center">
-  <img src="source/examples/example_5.png" alt="Visão geral do modo Board" width="100%">
+  <img src="source/examples/usage/pt/example_5.png" alt="Visão geral do modo Board" width="100%">
 </p>
 
 Ao selecionar um papel, aparece um cartão na parte inferior com seu título e sua seção. Clique em **Open in editor** para editá-lo, ou em **Overview** (ou pressione `Esc`) para voltar ao quadro completo.
 
 <p align="center">
-  <img src="source/examples/example_6.png" alt="Modo Board com zoom em um papel" width="100%">
+  <img src="source/examples/usage/pt/example_6.png" alt="Modo Board com zoom em um papel" width="100%">
 </p>
 
 ### Exporte
@@ -157,3 +175,4 @@ Para criar o `.zip` portátil e o instalador no Windows (requer Inno Setup):
 
 * **Fase:** Pré-Alpha. O desenvolvimento está ativo, então formatos, atalhos e recursos podem mudar.
 * **Criador:** Metal
+* **Licença:** MIT

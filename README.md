@@ -14,21 +14,39 @@ Babylon is made for writing light novels and long-form projects. Keep your story
 
 ## Getting started
 
-1. **Install:** Run the installer (English, Spanish or Portuguese; no administrator rights needed) or unzip the portable version and open Babylon.
-2. **Pick a project:** On the start screen, open a recent project or create a new one.
+### 1. Install
+
+Run the installer, or unzip the portable version and open Babylon. No administrator rights are needed.
+
+1. **Choose the installer language:** English, Spanish or Portuguese.
+2. **Read the license agreement.** Next stays disabled until you accept.
+3. **Select "I accept the agreement"** and click **Next** to continue.
 
 <p align="center">
-  <img src="source/examples/example_1.png" alt="Project Studio start screen" width="80%">
+  <img src="source/examples/installation/en/installation_1.png" alt="Installer language selection" width="32%">
+  <img src="source/examples/installation/en/installation_2.png" alt="License agreement, not accepted" width="32%">
+  <img src="source/examples/installation/en/installation_3.png" alt="License agreement, accepted" width="32%">
 </p>
 
-3. **Choose a template:** Blank project, Light novel (first chapter, protagonist sheet and world entry ready) or World bible (character sheets and world entries). Then give your project a name.
+### 2. Pick a project
+
+On the start screen, open a recent project or create a new one.
 
 <p align="center">
-  <img src="source/examples/example_2.png" alt="Template selection" width="80%">
+  <img src="source/examples/usage/en/example_1.png" alt="Project Studio start screen" width="80%">
 </p>
 
-4. **Choose your language:** Babylon starts in English. Change it any time in **Preferences**.
-5. **Write:** Pick a section on the left, create items with `+`, and start typing. Save with `Ctrl + S`.
+### 3. Choose a template
+
+Blank project, Light novel (first chapter, protagonist sheet and world entry ready) or World bible (character sheets and world entries). Then give your project a name.
+
+<p align="center">
+  <img src="source/examples/usage/en/example_2.png" alt="Template selection" width="80%">
+</p>
+
+### 4. Choose your language and write
+
+Babylon starts in English. Change it any time in **Preferences**. Then pick a section on the left, create items with `+`, and start typing. Save with `Ctrl + S`.
 
 ## How to use Babylon
 
@@ -41,7 +59,7 @@ Your project has four sections: **Story**, **Characters**, **Worldbuilding** and
 Write directly on the page. Use the format panel on the right to set page size and margins, font, size, line spacing, letter spacing, indentation, alignment, header and footer, and to see your statistics (pages, words, characters).
 
 <p align="center">
-  <img src="source/examples/example_3.png" alt="Editor with page and format panel" width="100%">
+  <img src="source/examples/usage/en/example_3.png" alt="Editor with page and format panel" width="100%">
 </p>
 
 Open or hide the side panels with the two buttons in the top-right corner of the menu bar:
@@ -73,7 +91,7 @@ In the format panel you can add a header, subtitle and footer. These placeholder
 Change the **Layout** option in the bottom bar to split the editor into two panes (side by side or stacked). Drag tabs between panes, or use the ⋮ menu on a pane to choose which tab it shows. Each pane keeps its own zoom; zooming affects the pane under your cursor.
 
 <p align="center">
-  <img src="source/examples/example_4.png" alt="Two panes side by side" width="100%">
+  <img src="source/examples/usage/en/example_4.png" alt="Two panes side by side" width="100%">
 </p>
 
 ### Switch between views
@@ -84,13 +102,13 @@ Use the vertical bar on the left:
 * **Board:** See your project as a board of papers connected by threads. Scroll to zoom in and out, and click a paper to travel to it.
 
 <p align="center">
-  <img src="source/examples/example_5.png" alt="Board overview" width="100%">
+  <img src="source/examples/usage/en/example_5.png" alt="Board overview" width="100%">
 </p>
 
 When you select a paper, a card appears at the bottom with its title and section. Click **Open in editor** to edit it, or **Overview** (or press `Esc`) to go back to the full board.
 
 <p align="center">
-  <img src="source/examples/example_6.png" alt="Board zoomed in on a paper" width="100%">
+  <img src="source/examples/usage/en/example_6.png" alt="Board zoomed in on a paper" width="100%">
 </p>
 
 ### Export
@@ -157,3 +175,4 @@ To create the portable `.zip` and the installer on Windows (requires Inno Setup)
 
 * **Stage:** Pre-Alpha. Development is active, so formats, shortcuts and features may change.
 * **Creator:** Metal
+* **License:** MIT

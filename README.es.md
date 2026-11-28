@@ -14,21 +14,39 @@ Babylon está pensado para escribir novelas ligeras y proyectos de largo aliento
 
 ## Primeros pasos
 
-1. **Instala:** Ejecuta el instalador (inglés, español o portugués; no requiere permisos de administrador) o descomprime la versión portable y abre Babylon.
-2. **Elige un proyecto:** En la pantalla de inicio, abre un proyecto reciente o crea uno nuevo.
+### 1. Instala
+
+Ejecuta el instalador, o descomprime la versión portable y abre Babylon. No se necesitan permisos de administrador.
+
+1. **Elige el idioma del instalador:** inglés, español o portugués.
+2. **Lee el acuerdo de licencia.** El botón Next permanece deshabilitado hasta que lo aceptes.
+3. **Selecciona "I accept the agreement"** y haz clic en **Next** para continuar.
 
 <p align="center">
-  <img src="source/examples/example_1.png" alt="Pantalla de inicio Project Studio" width="80%">
+  <img src="source/examples/installation/en/installation_1.png" alt="Selección del idioma del instalador" width="32%">
+  <img src="source/examples/installation/en/installation_2.png" alt="Acuerdo de licencia, sin aceptar" width="32%">
+  <img src="source/examples/installation/en/installation_3.png" alt="Acuerdo de licencia, aceptado" width="32%">
 </p>
 
-3. **Elige una plantilla:** Proyecto en blanco, Novela ligera (primer capítulo, ficha de protagonista y entrada de mundo listos) o Biblia del mundo (fichas de personajes y entradas de mundo). Luego ponle un nombre a tu proyecto.
+### 2. Elige un proyecto
+
+En la pantalla de inicio, abre un proyecto reciente o crea uno nuevo.
 
 <p align="center">
-  <img src="source/examples/example_2.png" alt="Selección de plantilla" width="80%">
+  <img src="source/examples/usage/es/example_1.png" alt="Pantalla de inicio Project Studio" width="80%">
 </p>
 
-4. **Elige tu idioma:** Babylon arranca en inglés. Cámbialo cuando quieras en **Preferencias**.
-5. **Escribe:** Elige una sección a la izquierda, crea elementos con `+` y empieza a escribir. Guarda con `Ctrl + S`.
+### 3. Elige una plantilla
+
+Proyecto en blanco, Novela ligera (primer capítulo, ficha de protagonista y entrada de mundo listos) o Biblia del mundo (fichas de personajes y entradas de mundo). Luego ponle un nombre a tu proyecto.
+
+<p align="center">
+  <img src="source/examples/usage/es/example_2.png" alt="Selección de plantilla" width="80%">
+</p>
+
+### 4. Elige tu idioma y escribe
+
+Babylon arranca en inglés. Cámbialo cuando quieras en **Preferencias**. Luego elige una sección a la izquierda, crea elementos con `+` y empieza a escribir. Guarda con `Ctrl + S`.
 
 ## Cómo usar Babylon
 
@@ -41,7 +59,7 @@ Tu proyecto tiene cuatro secciones: **Story**, **Characters**, **Worldbuilding**
 Escribe directamente sobre la hoja. Usa el panel de formato de la derecha para ajustar tamaño de hoja y márgenes, fuente, tamaño, interlineado, espaciado entre letras, sangría, alineación, cabecera y pie de página, y para ver tus estadísticas (páginas, palabras, caracteres).
 
 <p align="center">
-  <img src="source/examples/example_3.png" alt="Editor con hoja y panel de formato" width="100%">
+  <img src="source/examples/usage/es/example_3.png" alt="Editor con hoja y panel de formato" width="100%">
 </p>
 
 Abre u oculta los paneles laterales con los dos botones de la esquina superior derecha de la barra de menú:
@@ -73,7 +91,7 @@ En el panel de formato puedes añadir una cabecera, un subtítulo y un pie de p�
 Cambia la opción **Distribución** de la barra inferior para dividir el editor en dos paneles (lado a lado o apilados). Arrastra pestañas entre paneles, o usa el menú ⋮ de un panel para elegir qué pestaña muestra. Cada panel conserva su propio zoom; el zoom afecta al panel que está bajo el cursor.
 
 <p align="center">
-  <img src="source/examples/example_4.png" alt="Dos paneles lado a lado" width="100%">
+  <img src="source/examples/usage/es/example_4.png" alt="Dos paneles lado a lado" width="100%">
 </p>
 
 ### Cambia de vista
@@ -84,13 +102,13 @@ Usa la barra vertical de la izquierda:
 * **Board:** Ve tu proyecto como una pizarra de papeles unidos por hilos. Usa la rueda para acercar y alejar, y haz clic en un papel para viajar hasta él.
 
 <p align="center">
-  <img src="source/examples/example_5.png" alt="Vista general del modo Board" width="100%">
+  <img src="source/examples/usage/es/example_5.png" alt="Vista general del modo Board" width="100%">
 </p>
 
 Al seleccionar un papel aparece una tarjeta abajo con su título y su sección. Haz clic en **Open in editor** para editarlo, o en **Overview** (o pulsa `Esc`) para volver a la pizarra completa.
 
 <p align="center">
-  <img src="source/examples/example_6.png" alt="Modo Board con zoom sobre un papel" width="100%">
+  <img src="source/examples/usage/es/example_6.png" alt="Modo Board con zoom sobre un papel" width="100%">
 </p>
 
 ### Exporta
@@ -157,3 +175,4 @@ Para crear el `.zip` portable y el instalador en Windows (requiere Inno Setup):
 
 * **Fase:** Pre-Alpha. El desarrollo está activo, así que los formatos, atajos y funciones pueden cambiar.
 * **Creador:** Metal
+* **Licencia:** MIT
