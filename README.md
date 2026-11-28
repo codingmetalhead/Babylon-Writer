@@ -15,31 +15,39 @@ Babylon is made for writing light novels and long-form projects. Keep your story
 ## Getting started
 
 1. **Install:** Run the installer (English, Spanish or Portuguese; no administrator rights needed) or unzip the portable version and open Babylon.
-2. **Pick a project:** On the start screen, open a recent project or create a new one from a template (blank, light novel or worldbuilding), then give it a name.
-3. **Choose your language:** Babylon starts in English. Change it any time in **Preferences**.
-4. **Write:** Pick a section on the left, open or create items, and start typing. Save with `Ctrl + S`.
+2. **Pick a project:** On the start screen, open a recent project or create a new one.
+
+<p align="center">
+  <img src="source/examples/example_1.png" alt="Project Studio start screen" width="80%">
+</p>
+
+3. **Choose a template:** Blank project, Light novel (first chapter, protagonist sheet and world entry ready) or World bible (character sheets and world entries). Then give your project a name.
+
+<p align="center">
+  <img src="source/examples/example_2.png" alt="Template selection" width="80%">
+</p>
+
+4. **Choose your language:** Babylon starts in English. Change it any time in **Preferences**.
+5. **Write:** Pick a section on the left, create items with `+`, and start typing. Save with `Ctrl + S`.
 
 ## How to use Babylon
 
 ### Organize your project
 
-Your project has four sections: **Story**, **Characters**, **Worldbuilding** and **Resources**. Open any item and it appears as a tab, so you can jump between a chapter, a character sheet and a world note without losing your place.
-
-### Switch between views
-
-Use the vertical bar on the left:
-
-* **Workspace:** Write on the page.
-* **Tower:** See your project as a 3D board built from your papers. Pick a paper to see its card at the bottom.
+Your project has four sections: **Story**, **Characters**, **Worldbuilding** and **Resources**. Click `+` next to a section to add an item. Every open item appears as a tab, so you can jump between a chapter, a character sheet and a world note without losing your place.
 
 ### Write and format
 
-Open the panels with the buttons in the top-right corner of the menu bar:
+Write directly on the page. Use the format panel on the right to set page size and margins, font, size, line spacing, letter spacing, indentation, alignment, header and footer, and to see your statistics (pages, words, characters).
 
-* **Left-click** a panel button to show or hide it.
-* **Right-click** it to float the panel or dock it back. A small dot marks a floating panel.
+<p align="center">
+  <img src="source/examples/example_3.png" alt="Editor with page and format panel" width="100%">
+</p>
 
-In the format panel you can set page size and margins, font, size, line spacing, indentation, alignment, header and footer, and see your statistics (pages, words, characters).
+Open or hide the side panels with the two buttons in the top-right corner of the menu bar:
+
+* **Left-click** to show or hide a panel.
+* **Right-click** to float it or dock it back. A small dot marks a floating panel.
 
 Use the **Insert** menu or the shortcuts below to add quotation marks, dashes, page breaks and scene separators.
 
@@ -56,13 +64,34 @@ Type these directly in your text:
 | Page break | `===` on its own line |
 | Paragraph alignment | Start the paragraph with `:i:` (left), `:c:` (center), `:d:` (right) or `:j:` (justified) |
 
-### Work with several tabs at once
-
-Split the editor into two panes (side by side or stacked), drag tabs between them, or use the ⋮ menu on a pane to choose which tab it shows. Each pane keeps its own zoom; zooming affects the pane under your cursor.
-
 ### Header and footer
 
 In the format panel you can add a header, subtitle and footer. These placeholders are replaced automatically: `{pagina}` (page number), `{total}` (total pages) and `{titulo}` (title).
+
+### Work with several tabs at once
+
+Change the **Layout** option in the bottom bar to split the editor into two panes (side by side or stacked). Drag tabs between panes, or use the ⋮ menu on a pane to choose which tab it shows. Each pane keeps its own zoom; zooming affects the pane under your cursor.
+
+<p align="center">
+  <img src="source/examples/example_4.png" alt="Two panes side by side" width="100%">
+</p>
+
+### Switch between views
+
+Use the vertical bar on the left:
+
+* **Workspace:** Write on the page.
+* **Tower:** See your project as a board of papers connected by threads. Scroll to zoom in and out, and click a paper to travel to it.
+
+<p align="center">
+  <img src="source/examples/example_5.png" alt="Tower board overview" width="100%">
+</p>
+
+When you select a paper, a card appears at the bottom with its title and section. Click **Open in editor** to edit it, or **Overview** (or press `Esc`) to go back to the full board.
+
+<p align="center">
+  <img src="source/examples/example_6.png" alt="Tower board zoomed in on a paper" width="100%">
+</p>
 
 ### Export
 
