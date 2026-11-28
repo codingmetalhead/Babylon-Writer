@@ -1,5 +1,6 @@
 //! Colores de la interfaz. Se guardan en `preferences.json` junto al ejecutable.
 
+use crate::i18n::Language;
 use eframe::egui::{self, Color32, Stroke};
 use serde::{Deserialize, Serialize};
 use std::{env, fs, path::PathBuf};
@@ -121,13 +122,15 @@ fn default_true() -> bool {
     true
 }
 
-/// Preferencias persistentes: paleta + aviso de actualizaciones.
+/// Preferencias persistentes: paleta, idioma y aviso de actualizaciones.
 /// El `flatten` de la paleta mantiene compatibilidad con el JSON anterior.
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Preferences {
     #[serde(flatten)]
     pub palette: Palette,
+    #[serde(default)]
+    pub language: Language,
     #[serde(default = "default_true")]
     pub check_updates: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -138,6 +141,7 @@ impl Default for Preferences {
     fn default() -> Self {
         Self {
             palette: Palette::default(),
+            language: Language::default(),
             check_updates: true,
             ignored_update: None,
         }

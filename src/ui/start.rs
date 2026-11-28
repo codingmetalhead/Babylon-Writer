@@ -3,6 +3,7 @@
 use crate::{
     app::NovelEditor,
     document::Document,
+    i18n::Translations,
     novel_format::is_novel_path,
     settings::{
         character_sheet_template, worldbuilding_template, ChapterItem, OpenTab, StartScreen,
@@ -23,35 +24,35 @@ enum ProjectTemplate {
 impl ProjectTemplate {
     const ALL: [ProjectTemplate; 3] = [Self::Blank, Self::LightNovel, Self::Worldbuilding];
 
-    fn title(self) -> &'static str {
+    fn title(self, tr: &Translations) -> &'static str {
         match self {
-            Self::Blank => "Proyecto en blanco",
-            Self::LightNovel => "Novela ligera",
-            Self::Worldbuilding => "Biblia de mundo",
+            Self::Blank => tr.tpl_blank_title,
+            Self::LightNovel => tr.tpl_ln_title,
+            Self::Worldbuilding => tr.tpl_wb_title,
         }
     }
 
-    fn tag(self) -> &'static str {
+    fn tag(self, tr: &Translations) -> &'static str {
         match self {
-            Self::Blank => "VACÍO",
-            Self::LightNovel => "FICCIÓN",
-            Self::Worldbuilding => "WORLDBUILDING",
+            Self::Blank => tr.tpl_blank_tag,
+            Self::LightNovel => tr.tpl_ln_tag,
+            Self::Worldbuilding => tr.tpl_wb_tag,
         }
     }
 
-    fn summary(self) -> &'static str {
+    fn summary(self, tr: &Translations) -> &'static str {
         match self {
-            Self::Blank => "Empieza desde cero y arma tu propia estructura de capítulos, personajes y mundo.",
-            Self::LightNovel => "Incluye un primer capítulo listo para escribir, ficha de protagonista y entrada de mundo.",
-            Self::Worldbuilding => "Enfocado en construir el universo primero: fichas de personajes y entradas de mundo.",
+            Self::Blank => tr.tpl_blank_summary,
+            Self::LightNovel => tr.tpl_ln_summary,
+            Self::Worldbuilding => tr.tpl_wb_summary,
         }
     }
 
-    fn structure_hint(self) -> &'static str {
+    fn structure_hint(self, tr: &Translations) -> &'static str {
         match self {
-            Self::Blank => "Estructura: limpia · Lista para añadir secciones",
-            Self::LightNovel => "Estructura: Story (Cap. 1) · Characters (1) · Worldbuilding (1)",
-            Self::Worldbuilding => "Estructura: Characters (1) · Worldbuilding (1)",
+            Self::Blank => tr.tpl_blank_hint,
+            Self::LightNovel => tr.tpl_ln_hint,
+            Self::Worldbuilding => tr.tpl_wb_hint,
         }
     }
 }
@@ -101,6 +102,7 @@ impl NovelEditor {
             return;
         }
 
+        let tr = self.view.language.tr();
         let font_backup = self.doc.format.font.clone();
         self.doc = Document::new();
         self.doc.format.font = font_backup;
@@ -117,19 +119,19 @@ impl NovelEditor {
             ProjectTemplate::LightNovel => {
                 self.view.chapters.push(ChapterItem::new(
                     1,
-                    "Capítulo 1".to_owned(),
+                    tr.default_chapter_1.to_owned(),
                     String::new(),
                 ));
                 self.view.characters.push(WorkbenchEntry::new(
                     1,
                     "Character",
-                    "Protagonista".to_owned(),
+                    tr.default_protagonist.to_owned(),
                     character_sheet_template(1),
                 ));
                 self.view.worldbuilding.push(WorkbenchEntry::new(
                     1,
-                    "World",
-                    "Escenario principal".to_owned(),
+                    "Entry",
+                    tr.default_setting.to_owned(),
                     worldbuilding_template(1),
                 ));
                 self.view.workspace_empty = false;
@@ -140,20 +142,20 @@ impl NovelEditor {
                 });
                 self.view.active_section = Some(WorkbenchSection::Story);
                 self.view.active_index = Some(0);
-                self.doc.format.header = "Capítulo 1".to_owned();
+                self.doc.format.header = tr.default_chapter_1.to_owned();
                 self.doc.text.clear();
             }
             ProjectTemplate::Worldbuilding => {
                 self.view.characters.push(WorkbenchEntry::new(
                     1,
                     "Character",
-                    "Personaje clave".to_owned(),
+                    tr.default_key_char.to_owned(),
                     character_sheet_template(1),
                 ));
                 self.view.worldbuilding.push(WorkbenchEntry::new(
                     1,
-                    "World",
-                    "Región / Facción".to_owned(),
+                    "Entry",
+                    tr.default_region.to_owned(),
                     worldbuilding_template(1),
                 ));
                 self.view.workspace_empty = false;
@@ -174,6 +176,7 @@ impl NovelEditor {
     }
 
     pub(crate) fn show_start_window(&mut self, ctx: &egui::Context) {
+        let tr = self.view.language.tr();
         let theme = self.view.theme;
         let bg = color(theme.background);
         let card = color(theme.card);
@@ -196,14 +199,15 @@ impl NovelEditor {
             .unwrap_or(ProjectTemplate::LightNovel);
 
         let (window_title, default_w) = match self.view.start_screen {
-            StartScreen::Home => ("Estudio de Proyectos", 680.0_f32),
-            StartScreen::NewTemplate => ("Elegir Plantilla", 580.0_f32),
-            StartScreen::NameProject => ("Nuevo Proyecto", 420.0_f32),
+            StartScreen::Home => (tr.start_win_home, 680.0_f32),
+            StartScreen::NewTemplate => (tr.start_win_template, 580.0_f32),
+            StartScreen::NameProject => (tr.start_win_name, 420.0_f32),
             StartScreen::Editor => return,
         };
 
         let mut open = true;
         Window::new(window_title)
+            .id(egui::Id::new("start_screen_window"))
             .open(&mut open)
             .collapsible(false)
             .resizable(false)
@@ -222,13 +226,13 @@ impl NovelEditor {
                 match self.view.start_screen {
                     StartScreen::Home => {
                         ui.label(
-                            egui::RichText::new("BABYLON · SCRIVENER WORKSPACE")
+                            egui::RichText::new(tr.start_kicker)
                                 .size(10.5)
                                 .strong()
                                 .color(accent),
                         );
                         ui.label(
-                            egui::RichText::new("Proyectos y Manuscritos")
+                            egui::RichText::new(tr.start_heading)
                                 .size(19.0)
                                 .strong()
                                 .color(text),
@@ -257,7 +261,7 @@ impl NovelEditor {
 
                                         ui.horizontal(|ui| {
                                             ui.label(
-                                                egui::RichText::new("PROYECTOS RECIENTES")
+                                                egui::RichText::new(tr.start_recents_title)
                                                     .size(11.0)
                                                     .strong()
                                                     .color(muted),
@@ -268,8 +272,10 @@ impl NovelEditor {
                                                     if ui
                                                         .add(
                                                             egui::Button::new(
-                                                                egui::RichText::new("Abrir archivo…")
-                                                                    .size(11.5),
+                                                                egui::RichText::new(
+                                                                    tr.start_open_file,
+                                                                )
+                                                                .size(11.5),
                                                             )
                                                             .corner_radius(5.0),
                                                         )
@@ -295,17 +301,15 @@ impl NovelEditor {
                                         if self.view.recent_files.is_empty() {
                                             ui.add_space(32.0);
                                             ui.label(
-                                                egui::RichText::new("Aún no hay proyectos recientes")
+                                                egui::RichText::new(tr.start_no_recents)
                                                     .size(12.5)
                                                     .color(muted),
                                             );
                                             ui.add_space(4.0);
                                             ui.label(
-                                                egui::RichText::new(
-                                                    "Crea un proyecto nuevo o abre un archivo .novel existente.",
-                                                )
-                                                .size(11.5)
-                                                .color(muted),
+                                                egui::RichText::new(tr.start_no_recents_hint)
+                                                    .size(11.5)
+                                                    .color(muted),
                                             );
                                         } else {
                                             egui::ScrollArea::vertical()
@@ -316,7 +320,7 @@ impl NovelEditor {
                                                         let name = path
                                                             .file_stem()
                                                             .and_then(|s| s.to_str())
-                                                            .unwrap_or("Proyecto")
+                                                            .unwrap_or(tr.start_recent_fallback)
                                                             .to_owned();
                                                         let folder = short_path_label(&path);
                                                         let row_w = ui.available_width();
@@ -382,25 +386,23 @@ impl NovelEditor {
                                         ui.set_min_height(270.0);
 
                                         ui.label(
-                                            egui::RichText::new("NUEVO PROYECTO")
+                                            egui::RichText::new(tr.start_new_project_title)
                                                 .size(11.0)
                                                 .strong()
                                                 .color(muted),
                                         );
                                         ui.add_space(6.0);
                                         ui.label(
-                                            egui::RichText::new(
-                                                "Inicia una obra con carpetas, plantillas de fichas y formato listos.",
-                                            )
-                                            .size(12.0)
-                                            .color(text),
+                                            egui::RichText::new(tr.start_new_project_desc)
+                                                .size(12.0)
+                                                .color(text),
                                         );
 
                                         ui.add_space(12.0);
 
                                         let btn_w = ui.available_width();
                                         let primary_btn = egui::Button::new(
-                                            egui::RichText::new("Crear desde plantilla…")
+                                            egui::RichText::new(tr.start_from_template)
                                                 .size(13.0)
                                                 .strong()
                                                 .color(Color32OrWhite::contrast_on(accent)),
@@ -420,7 +422,7 @@ impl NovelEditor {
                                         if ui
                                             .add_sized(
                                                 [btn_w, 30.0],
-                                                egui::Button::new("Proyecto en blanco rápido")
+                                                egui::Button::new(tr.start_quick_blank)
                                                     .corner_radius(6.0),
                                             )
                                             .clicked()
@@ -435,7 +437,7 @@ impl NovelEditor {
                                         ui.add_space(8.0);
 
                                         ui.label(
-                                            egui::RichText::new("PLANTILLAS DISPONIBLES")
+                                            egui::RichText::new(tr.start_templates_avail)
                                                 .size(10.5)
                                                 .strong()
                                                 .color(muted),
@@ -445,8 +447,8 @@ impl NovelEditor {
                                             ui.label(
                                                 egui::RichText::new(format!(
                                                     "• {} ({})",
-                                                    tpl.title(),
-                                                    tpl.tag()
+                                                    tpl.title(&tr),
+                                                    tpl.tag(&tr)
                                                 ))
                                                 .size(11.5)
                                                 .color(muted),
@@ -459,7 +461,7 @@ impl NovelEditor {
 
                     StartScreen::NewTemplate => {
                         ui.label(
-                            egui::RichText::new("Selecciona el punto de partida de tu proyecto")
+                            egui::RichText::new(tr.start_select_tpl_hint)
                                 .size(12.5)
                                 .color(muted),
                         );
@@ -483,7 +485,7 @@ impl NovelEditor {
                                     ui.set_width(ui.available_width());
                                     ui.horizontal(|ui| {
                                         ui.label(
-                                            egui::RichText::new(tpl.title())
+                                            egui::RichText::new(tpl.title(&tr))
                                                 .size(13.5)
                                                 .strong()
                                                 .color(text),
@@ -492,7 +494,7 @@ impl NovelEditor {
                                             egui::Layout::right_to_left(egui::Align::Center),
                                             |ui| {
                                                 ui.label(
-                                                    egui::RichText::new(tpl.tag())
+                                                    egui::RichText::new(tpl.tag(&tr))
                                                         .size(10.0)
                                                         .strong()
                                                         .color(accent),
@@ -502,13 +504,13 @@ impl NovelEditor {
                                     });
                                     ui.add_space(3.0);
                                     ui.label(
-                                        egui::RichText::new(tpl.summary())
+                                        egui::RichText::new(tpl.summary(&tr))
                                             .size(11.5)
                                             .color(text),
                                     );
                                     ui.add_space(2.0);
                                     ui.label(
-                                        egui::RichText::new(tpl.structure_hint())
+                                        egui::RichText::new(tpl.structure_hint(&tr))
                                             .size(10.5)
                                             .color(muted),
                                     );
@@ -532,14 +534,14 @@ impl NovelEditor {
 
                         ui.add_space(8.0);
                         ui.horizontal(|ui| {
-                            if ui.button("← Volver").clicked() {
+                            if ui.button(tr.start_back).clicked() {
                                 self.view.start_screen = StartScreen::Home;
                             }
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| {
                                     let next_btn = egui::Button::new(
-                                        egui::RichText::new("Continuar →")
+                                        egui::RichText::new(tr.start_continue)
                                             .size(12.5)
                                             .strong()
                                             .color(Color32OrWhite::contrast_on(accent)),
@@ -558,9 +560,10 @@ impl NovelEditor {
                     StartScreen::NameProject => {
                         ui.label(
                             egui::RichText::new(format!(
-                                "Plantilla: {} ({})",
-                                selected_template.title(),
-                                selected_template.tag()
+                                "{}: {} ({})",
+                                tr.start_tpl_prefix,
+                                selected_template.title(&tr),
+                                selected_template.tag(&tr)
                             ))
                             .size(11.5)
                             .strong()
@@ -568,7 +571,7 @@ impl NovelEditor {
                         );
                         ui.add_space(6.0);
                         ui.label(
-                            egui::RichText::new("Nombre del proyecto")
+                            egui::RichText::new(tr.start_project_name_lbl)
                                 .size(13.0)
                                 .color(text),
                         );
@@ -576,14 +579,14 @@ impl NovelEditor {
 
                         let resp = ui.add(
                             TextEdit::singleline(&mut self.view.new_project_name)
-                                .hint_text("Ej. Crónicas de Babel")
+                                .hint_text(tr.start_project_name_hint)
                                 .desired_width(ui.available_width()),
                         );
                         resp.request_focus();
 
                         ui.add_space(6.0);
                         ui.label(
-                            egui::RichText::new(selected_template.structure_hint())
+                            egui::RichText::new(selected_template.structure_hint(&tr))
                                 .size(11.0)
                                 .color(muted),
                         );
@@ -594,14 +597,14 @@ impl NovelEditor {
                         let can_create = !self.view.new_project_name.trim().is_empty();
 
                         ui.horizontal(|ui| {
-                            if ui.button("← Volver").clicked() {
+                            if ui.button(tr.start_back).clicked() {
                                 self.view.start_screen = StartScreen::NewTemplate;
                             }
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| {
                                     let create_btn = egui::Button::new(
-                                        egui::RichText::new("Crear proyecto")
+                                        egui::RichText::new(tr.start_create_project)
                                             .size(12.5)
                                             .strong()
                                             .color(Color32OrWhite::contrast_on(accent)),

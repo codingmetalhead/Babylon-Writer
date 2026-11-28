@@ -1,22 +1,37 @@
-//! Ventana de preferencias: colores de la interfaz y actualizaciones.
+//! Ventana de preferencias: colores de la interfaz, idioma y actualizaciones.
 
-use crate::{settings::ViewSettings, theme::Palette};
-use eframe::egui::{self, Context, Window};
+use crate::{i18n::Language, settings::ViewSettings, theme::Palette};
+use eframe::egui::{self, Context, Id, Window};
 
 pub fn show(ctx: &Context, view: &mut ViewSettings) {
     if !view.show_preferences {
         return;
     }
     let mut open = true;
-    let before = view.theme;
+    let before_theme = view.theme;
     let before_updates = view.check_updates;
+    let before_lang = view.language;
+    let tr = view.language.tr();
 
-    Window::new("Preferencias")
+    Window::new(tr.pref_title)
+        .id(Id::new("preferences_window"))
         .open(&mut open)
         .collapsible(false)
         .resizable(false)
         .show(ctx, |ui| {
-            ui.label("Temas");
+            ui.set_min_width(300.0);
+
+            ui.label(tr.pref_language);
+            egui::ComboBox::from_id_salt("language_selector")
+                .selected_text(view.language.name())
+                .show_ui(ui, |ui| {
+                    for lang in Language::ALL {
+                        ui.selectable_value(&mut view.language, lang, lang.name());
+                    }
+                });
+
+            ui.separator();
+            ui.label(tr.pref_themes);
             ui.horizontal(|ui| {
                 for (name, preset) in Palette::PRESETS {
                     if ui.selectable_label(view.theme == preset, name).clicked() {
@@ -25,22 +40,22 @@ pub fn show(ctx: &Context, view: &mut ViewSettings) {
                 }
             });
             ui.separator();
-            ui.label("Colores personalizados");
+            ui.label(tr.pref_custom_colors);
             egui::Grid::new("preferences_colors")
                 .num_columns(2)
                 .spacing([24.0, 6.0])
                 .show(ui, |ui| {
                     for (name, value) in [
-                        ("Fondo", &mut view.theme.background),
-                        ("Paneles y barras", &mut view.theme.panel),
-                        ("Barra de pestañas", &mut view.theme.tab_bar),
-                        ("Fondo del editor", &mut view.theme.editor),
-                        ("Ventanas", &mut view.theme.card),
-                        ("Elemento activo", &mut view.theme.active),
-                        ("Bordes y líneas", &mut view.theme.border),
-                        ("Acento", &mut view.theme.accent),
-                        ("Texto", &mut view.theme.text),
-                        ("Texto secundario", &mut view.theme.muted),
+                        (tr.color_bg, &mut view.theme.background),
+                        (tr.color_panel, &mut view.theme.panel),
+                        (tr.color_tab_bar, &mut view.theme.tab_bar),
+                        (tr.color_editor, &mut view.theme.editor),
+                        (tr.color_card, &mut view.theme.card),
+                        (tr.color_active, &mut view.theme.active),
+                        (tr.color_border, &mut view.theme.border),
+                        (tr.color_accent, &mut view.theme.accent),
+                        (tr.color_text, &mut view.theme.text),
+                        (tr.color_muted, &mut view.theme.muted),
                     ] {
                         ui.label(name);
                         ui.color_edit_button_srgb(value);
@@ -48,18 +63,15 @@ pub fn show(ctx: &Context, view: &mut ViewSettings) {
                     }
                 });
             ui.separator();
-            ui.label("Actualizaciones");
-            ui.checkbox(
-                &mut view.check_updates,
-                "Avisarme si hay una nueva versión",
-            );
+            ui.label(tr.pref_updates_section);
+            ui.checkbox(&mut view.check_updates, tr.pref_check_updates);
         });
 
-    if view.theme != before {
+    if view.theme != before_theme {
         view.theme.apply(ctx);
         view.theme_dirty = true;
     }
-    if view.check_updates != before_updates {
+    if view.check_updates != before_updates || view.language != before_lang {
         view.theme_dirty = true;
     }
     // Se guarda al soltar el ratón o al cerrar, no en cada paso del selector.

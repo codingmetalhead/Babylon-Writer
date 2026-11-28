@@ -166,15 +166,6 @@ fn section_depth(section: WorkbenchSection) -> f32 {
     }
 }
 
-fn section_name(section: WorkbenchSection) -> &'static str {
-    match section {
-        WorkbenchSection::Story => "Story",
-        WorkbenchSection::Characters => "Characters",
-        WorkbenchSection::Worldbuilding => "Worldbuilding",
-        WorkbenchSection::Resources => "Resources",
-    }
-}
-
 fn section_color(section: WorkbenchSection) -> Color32 {
     match section {
         WorkbenchSection::Story => Color32::from_rgb(122, 101, 201),
@@ -509,6 +500,8 @@ fn desired_camera(papers: &[Paper], state: &TowerState) -> Camera {
 /// Dibuja la torre 3D. Devuelve el papel que el usuario quiere abrir en el
 /// editor, si ha pulsado "Abrir en el editor".
 pub fn show(ctx: &Context, view: &ViewSettings) -> Option<(WorkbenchSection, usize)> {
+    let lang = view.language;
+    let tr = lang.tr();
     let papers = build_papers(view);
     let mut state = ctx
         .data(|d| d.get_temp::<TowerState>(state_id()))
@@ -645,7 +638,7 @@ pub fn show(ctx: &Context, view: &ViewSettings) -> Option<(WorkbenchSection, usi
             painter.text(
                 Pos2::new(area.center().x, area.top() + 22.0),
                 Align2::CENTER_TOP,
-                "PIZARRA",
+                tr.tower_title,
                 FontId::proportional(11.0),
                 Color32::from_rgb(192, 187, 180),
             );
@@ -654,22 +647,22 @@ pub fn show(ctx: &Context, view: &ViewSettings) -> Option<(WorkbenchSection, usi
                 painter.text(
                     Pos2::new(area.center().x, area.center().y - 12.0),
                     Align2::CENTER_BOTTOM,
-                    "Aún no hay papeles",
+                    tr.tower_empty_title,
                     FontId::proportional(16.0),
                     Color32::from_rgb(120, 115, 108),
                 );
                 painter.text(
                     Pos2::new(area.center().x, area.center().y + 8.0),
                     Align2::CENTER_TOP,
-                    "Crea capítulos, personajes o entradas de worldbuilding para ver la pizarra",
+                    tr.tower_empty_subtitle,
                     FontId::proportional(12.5),
                     Color32::from_rgb(160, 154, 146),
                 );
             } else {
                 let hint = if state.selected.is_some() {
-                    "Rueda: acercar / alejar · Esc: vista general"
+                    tr.tower_hint_selected
                 } else {
-                    "Haz clic en un papel para viajar · Rueda: acercar / alejar"
+                    tr.tower_hint_overview
                 };
                 painter.text(
                     Pos2::new(area.center().x, area.bottom() - 26.0),
@@ -708,8 +701,9 @@ pub fn show(ctx: &Context, view: &ViewSettings) -> Option<(WorkbenchSection, usi
                                 );
                                 ui.label(
                                     egui::RichText::new(format!(
-                                        "{} · papel {}",
-                                        section_name(section),
+                                        "{} · {} {}",
+                                        lang.tower_section_name(section),
+                                        tr.tower_paper_label,
                                         index + 1
                                     ))
                                     .size(11.5)
@@ -718,7 +712,7 @@ pub fn show(ctx: &Context, view: &ViewSettings) -> Option<(WorkbenchSection, usi
                                 ui.add_space(8.0);
                                 ui.horizontal(|ui| {
                                     let open = egui::Button::new(
-                                        egui::RichText::new("Abrir en el editor")
+                                        egui::RichText::new(tr.tower_open_editor)
                                             .size(12.5)
                                             .color(Color32::WHITE),
                                     )
@@ -729,7 +723,7 @@ pub fn show(ctx: &Context, view: &ViewSettings) -> Option<(WorkbenchSection, usi
                                     }
 
                                     let back = egui::Button::new(
-                                        egui::RichText::new("Vista general")
+                                        egui::RichText::new(tr.tower_overview_btn)
                                             .size(12.5)
                                             .color(dark),
                                     )

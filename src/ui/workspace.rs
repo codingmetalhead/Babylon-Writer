@@ -1,7 +1,7 @@
 use super::Actions;
 use crate::{
     document::Document,
-    settings::{OpenTab, ResourceItem, ViewSettings, WorkbenchSection},
+    settings::{OpenTab, ViewSettings, WorkbenchSection},
     theme::color,
 };
 use eframe::egui::{self, Frame, Id, Pos2, Sense, Stroke, TextEdit, ViewportBuilder, ViewportId};
@@ -306,7 +306,6 @@ pub fn show(
                     switch_to = content(ui, doc, view, actions, &mut state);
                 });
         });
-    
     } else {
         egui::SidePanel::left("workspace")
             .default_width(245.0)
@@ -386,6 +385,7 @@ fn content(
     let mut switch_to: Option<(WorkbenchSection, usize)> = None;
     let mut delete_target: Option<(WorkbenchSection, usize)> = None;
     let theme = view.theme;
+    let tr = view.language.tr();
 
     let spine_x = ui.max_rect().left() + 5.0;
     let spine_top_y = ui.cursor().top() + 2.0;
@@ -397,7 +397,7 @@ fn content(
     ui.horizontal(|ui| {
         ui.add_space(18.0);
         let lbl = ui.label(
-            egui::RichText::new("story")
+            egui::RichText::new(tr.wb_story)
                 .size(12.0)
                 .strong()
                 .color(color(theme.muted)),
@@ -486,14 +486,14 @@ fn content(
                             state.rename_buf = view.chapters[idx].title.clone();
                         }
                         resp.context_menu(|ui| {
-                            if ui.button("Renombrar").clicked() {
+                            if ui.button(tr.wb_rename).clicked() {
                                 switch_to = Some(target);
                                 state.renaming_target = Some(target);
                                 state.focus_rename_input = true;
                                 state.rename_buf = view.chapters[idx].title.clone();
                                 ui.close_menu();
                             }
-                            if ui.button("Eliminar").clicked() {
+                            if ui.button(tr.wb_delete).clicked() {
                                 delete_target = Some(target);
                                 ui.close_menu();
                             }
@@ -511,7 +511,7 @@ fn content(
     ui.horizontal(|ui| {
         ui.add_space(18.0);
         let lbl = ui.label(
-            egui::RichText::new("characters")
+            egui::RichText::new(tr.wb_characters)
                 .size(12.0)
                 .strong()
                 .color(color(theme.muted)),
@@ -600,14 +600,14 @@ fn content(
                             state.rename_buf = view.characters[idx].title.clone();
                         }
                         resp.context_menu(|ui| {
-                            if ui.button("Renombrar").clicked() {
+                            if ui.button(tr.wb_rename).clicked() {
                                 switch_to = Some(target);
                                 state.renaming_target = Some(target);
                                 state.focus_rename_input = true;
                                 state.rename_buf = view.characters[idx].title.clone();
                                 ui.close_menu();
                             }
-                            if ui.button("Eliminar").clicked() {
+                            if ui.button(tr.wb_delete).clicked() {
                                 delete_target = Some(target);
                                 ui.close_menu();
                             }
@@ -625,7 +625,7 @@ fn content(
     ui.horizontal(|ui| {
         ui.add_space(18.0);
         let lbl = ui.label(
-            egui::RichText::new("worldbuilding")
+            egui::RichText::new(tr.wb_worldbuilding)
                 .size(12.0)
                 .strong()
                 .color(color(theme.muted)),
@@ -714,14 +714,14 @@ fn content(
                             state.rename_buf = view.worldbuilding[idx].title.clone();
                         }
                         resp.context_menu(|ui| {
-                            if ui.button("Renombrar").clicked() {
+                            if ui.button(tr.wb_rename).clicked() {
                                 switch_to = Some(target);
                                 state.renaming_target = Some(target);
                                 state.focus_rename_input = true;
                                 state.rename_buf = view.worldbuilding[idx].title.clone();
                                 ui.close_menu();
                             }
-                            if ui.button("Eliminar").clicked() {
+                            if ui.button(tr.wb_delete).clicked() {
                                 delete_target = Some(target);
                                 ui.close_menu();
                             }
@@ -739,7 +739,7 @@ fn content(
     ui.horizontal(|ui| {
         ui.add_space(18.0);
         let lbl = ui.label(
-            egui::RichText::new("resources")
+            egui::RichText::new(tr.wb_resources)
                 .size(12.0)
                 .strong()
                 .color(color(theme.muted)),

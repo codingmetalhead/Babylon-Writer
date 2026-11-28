@@ -16,47 +16,50 @@ fn item(ui: &mut egui::Ui, text: &str, shortcut: &str) -> bool {
 
 pub fn show(ctx: &Context, _doc: &Document, view: &mut ViewSettings, a: &mut Actions) {
     let bg = color(view.theme.panel);
+    let lang = view.language;
+    let tr = lang.tr();
+
     egui::TopBottomPanel::top("menu")
         .frame(Frame::new().fill(bg).inner_margin(6.0))
         .show(ctx, |ui| {
             ui.painter().rect_filled(ui.max_rect(), 0.0, bg);
             egui::menu::bar(ui, |ui| {
-                ui.menu_button("Archivo", |ui| {
-                    a.new_doc |= item(ui, "Nuevo", "Ctrl+N");
-                    a.open |= item(ui, "Abrir…", "Ctrl+O");
-                    a.save |= item(ui, "Guardar", "Ctrl+S");
-                    a.save_as |= item(ui, "Guardar como…", "Ctrl+Shift+S");
+                ui.menu_button(tr.menu_file, |ui| {
+                    a.new_doc |= item(ui, tr.menu_new, "Ctrl+N");
+                    a.open |= item(ui, tr.menu_open, "Ctrl+O");
+                    a.save |= item(ui, tr.menu_save, "Ctrl+S");
+                    a.save_as |= item(ui, tr.menu_save_as, "Ctrl+Shift+S");
                     ui.separator();
-                    a.export |= item(ui, "Exportar texto limpio…", "Ctrl+M");
+                    a.export |= item(ui, tr.menu_export, "Ctrl+M");
                 });
-                ui.menu_button("Párrafo", |ui| {
+                ui.menu_button(tr.menu_paragraph, |ui| {
                     for (align, key) in Alignment::ALL.into_iter().zip(["L", "E", "R", "J"]) {
-                        if item(ui, align.name(), &format!("Ctrl+{key}")) {
+                        if item(ui, lang.alignment_name(align), &format!("Ctrl+{key}")) {
                             a.align = Some(align);
                         }
                     }
                 });
-                ui.menu_button("Insertar", |ui| {
-                    for (insert, name, key) in Insert::ALL {
-                        if item(ui, name, key) {
+                ui.menu_button(tr.menu_insert, |ui| {
+                    for (insert, _default_name, key) in Insert::ALL {
+                        if item(ui, lang.insert_name(insert), key) {
                             a.insert = Some(insert);
                         }
                     }
                 });
-                ui.menu_button("Vista", |ui| {
-                    ui.checkbox(&mut view.show_workbench, "Panel de workbench");
-                    ui.checkbox(&mut view.show_panel, "Panel de formato");
+                ui.menu_button(tr.menu_view, |ui| {
+                    ui.checkbox(&mut view.show_workbench, tr.menu_show_workbench);
+                    ui.checkbox(&mut view.show_panel, tr.menu_show_panel);
                     ui.separator();
-                    ui.checkbox(&mut view.show_margins, "Guías de márgenes");
-                    ui.checkbox(&mut view.drop_cap, "Letra capital grande");
-                    a.toggle_focus |= item(ui, "Modo concentración", "F11");
+                    ui.checkbox(&mut view.show_margins, tr.menu_margins);
+                    ui.checkbox(&mut view.drop_cap, tr.menu_drop_cap);
+                    a.toggle_focus |= item(ui, tr.menu_focus_mode, "F11");
                     ui.separator();
-                    ui.label("Papel");
-                    ui.radio_value(&mut view.paper, Paper::White, "Blanco");
-                    ui.radio_value(&mut view.paper, Paper::Cream, "Crema");
-                    ui.radio_value(&mut view.paper, Paper::Dark, "Oscuro");
+                    ui.label(tr.menu_paper);
+                    ui.radio_value(&mut view.paper, Paper::White, tr.menu_paper_white);
+                    ui.radio_value(&mut view.paper, Paper::Cream, tr.menu_paper_cream);
+                    ui.radio_value(&mut view.paper, Paper::Dark, tr.menu_paper_dark);
                 });
-                if ui.button("Preferencias").clicked() {
+                if ui.button(tr.menu_preferences).clicked() {
                     view.show_preferences = true;
                 }
             });

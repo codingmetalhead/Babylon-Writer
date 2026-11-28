@@ -447,7 +447,7 @@ pub fn paint_resource_images(
             painter.rect_stroke(
                 rect,
                 4.0,
-                Stroke::new(1.0, Color32::GRAY),
+                Stroke::new(1.0_f32, Color32::GRAY),
                 egui::StrokeKind::Inside,
             );
             painter.text(

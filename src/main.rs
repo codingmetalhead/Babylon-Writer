@@ -9,6 +9,7 @@ mod settings;
 mod theme;
 mod ui;
 mod update;
+mod i18n;
 
 use eframe::egui;
 

@@ -93,11 +93,12 @@ pub fn show(ctx: &Context, doc: &mut Document, view: &mut ViewSettings, pages: u
     }
     let theme = view.theme;
     let bg = color(theme.panel);
+    let tr = view.language.tr();
 
     if view.panel_floating {
         let vp_id = ViewportId::from_hash_of("format_viewport");
         let builder = ViewportBuilder::default()
-            .with_title("Formato")
+            .with_title(tr.panel_window_title)
             .with_inner_size([290.0, 560.0])
             .with_min_inner_size([220.0, 220.0])
             .with_position(view.panel_pos);
@@ -117,7 +118,7 @@ pub fn show(ctx: &Context, doc: &mut Document, view: &mut ViewSettings, pages: u
                     draw_panel_bar_controls(
                         ui,
                         header,
-                        "FORMATO",
+                        tr.panel_title,
                         view,
                         true,
                         |v| {
@@ -137,7 +138,6 @@ pub fn show(ctx: &Context, doc: &mut Document, view: &mut ViewSettings, pages: u
                     content(ui, doc, view, pages);
                 });
         });
-    
     } else {
         egui::SidePanel::right("format")
             .default_width(270.0)
@@ -155,7 +155,7 @@ pub fn show(ctx: &Context, doc: &mut Document, view: &mut ViewSettings, pages: u
                 draw_panel_bar_controls(
                     ui,
                     full_bar,
-                    "FORMATO",
+                    tr.panel_title,
                     view,
                     false,
                     |v| {
@@ -184,22 +184,24 @@ pub fn show(ctx: &Context, doc: &mut Document, view: &mut ViewSettings, pages: u
 }
 
 fn content(ui: &mut egui::Ui, doc: &mut Document, view: &ViewSettings, pages: usize) {
+    let lang = view.language;
+    let tr = lang.tr();
     egui::ScrollArea::vertical().show(ui, |ui| {
         let f = &mut doc.format;
         let mut changed = false;
-        ui.collapsing("Hoja", |ui| changed |= page_section(ui, f));
-        egui::CollapsingHeader::new("Texto")
+        ui.collapsing(tr.panel_page, |ui| changed |= page_section(ui, f, lang));
+        egui::CollapsingHeader::new(tr.panel_text)
             .default_open(true)
-            .show(ui, |ui| changed |= text_section(ui, f, &view.font_names));
-        ui.collapsing("Cabecera y pie", |ui| changed |= header_section(ui, f));
+            .show(ui, |ui| changed |= text_section(ui, f, &view.font_names, lang));
+        ui.collapsing(tr.panel_header_footer, |ui| changed |= header_section(ui, f, lang));
         if changed {
             f.sanitize();
             doc.dirty = true;
         }
 
         ui.separator();
-        egui::CollapsingHeader::new("Estadísticas")
+        egui::CollapsingHeader::new(tr.panel_stats)
             .default_open(true)
-            .show(ui, |ui| stats_section(ui, doc, pages));
+            .show(ui, |ui| stats_section(ui, doc, pages, lang));
     });
 }

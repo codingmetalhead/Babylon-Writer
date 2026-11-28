@@ -1,4 +1,4 @@
-use crate::theme::Palette;
+use crate::{i18n::Language, theme::Palette};
 use eframe::egui::{pos2, vec2, Color32, FontFamily, FontId, Pos2, Vec2};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -423,6 +423,7 @@ impl PageFormat {
 /// Ajustes de pantalla (no cambian el documento).
 #[derive(Clone)]
 pub struct ViewSettings {
+    pub language: Language,
     pub theme: Palette,
     /// Vista activa: espacio de trabajo o torre 3D.
     pub view_mode: ViewMode,
@@ -481,6 +482,7 @@ impl ViewSettings {
     pub fn new(font_names: Vec<String>) -> Self {
         let prefs = crate::theme::Preferences::load();
         Self {
+            language: prefs.language,
             theme: prefs.palette,
             view_mode: ViewMode::Workspace,
             show_preferences: false,
@@ -667,6 +669,7 @@ impl ViewSettings {
 
     pub fn save_preferences(&self) -> std::io::Result<()> {
         crate::theme::Preferences {
+            language: self.language,
             palette: self.theme,
             check_updates: self.check_updates,
             ignored_update: self.ignored_update.clone(),
