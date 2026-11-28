@@ -2,15 +2,9 @@ use super::Actions;
 use crate::{
     document::Document,
     settings::{OpenTab, ViewSettings, WorkbenchSection},
+    theme::color,
 };
-use eframe::egui::{self, Color32, Frame, Id, Pos2, Sense, Stroke, TextEdit};
-
-const WORKSPACE_PANEL_BG: Color32 = Color32::from_rgb(24, 22, 26);
-const HEADER_TEXT: Color32 = Color32::from_rgb(175, 170, 182);
-const SECTION_TEXT: Color32 = Color32::from_rgb(155, 150, 164);
-const SUBTLE_TEXT: Color32 = Color32::from_rgb(125, 120, 134);
-const ACTIVE_ITEM_BG: Color32 = Color32::from_rgb(44, 41, 49);
-const TREE_LINE_COLOR: Color32 = Color32::from_rgb(95, 90, 106);
+use eframe::egui::{self, Frame, Id, Pos2, Sense, Stroke, TextEdit};
 
 #[derive(Default, Clone)]
 struct WorkspaceState {
@@ -60,7 +54,10 @@ pub fn open_and_focus_tab(
     doc: &mut Document,
     view: &mut ViewSettings,
 ) {
-    let tab = OpenTab { section, index: idx };
+    let tab = OpenTab {
+        section,
+        index: idx,
+    };
     if !view.open_tabs.contains(&tab) {
         view.open_tabs.push(tab);
     }
@@ -143,27 +140,29 @@ pub fn show(
         .unwrap_or_default();
 
     let mut switch_to: Option<(WorkbenchSection, usize)> = None;
+    let theme = view.theme;
 
     egui::SidePanel::left("workspace")
         .default_width(245.0)
         .min_width(185.0)
         .max_width(360.0)
-        .frame(Frame::new().fill(WORKSPACE_PANEL_BG).inner_margin(8.0))
+        .frame(Frame::new().fill(color(theme.panel)).inner_margin(8.0))
         .show(ctx, |ui| {
-            ui.painter().rect_filled(ui.max_rect(), 0.0, WORKSPACE_PANEL_BG);
+            ui.painter()
+                .rect_filled(ui.max_rect(), 0.0, color(theme.panel));
 
             let header_resp = ui.label(
                 egui::RichText::new("WORKBENCH")
                     .size(11.0)
                     .strong()
-                    .color(HEADER_TEXT),
+                    .color(color(theme.muted)),
             );
 
             ui.add_space(10.0);
 
             let spine_x = header_resp.rect.left() + 5.0;
             let spine_top_y = header_resp.rect.bottom() + 2.0;
-            let line_stroke = Stroke::new(1.0_f32, TREE_LINE_COLOR);
+            let line_stroke = Stroke::new(1.0_f32, color(theme.border));
 
             // --- 1. STORY ---
             let mut story_row_center_y = 0.0;
@@ -173,7 +172,7 @@ pub fn show(
                     egui::RichText::new("story")
                         .size(12.0)
                         .strong()
-                        .color(SECTION_TEXT),
+                        .color(color(theme.muted)),
                 );
                 story_row_center_y = lbl.rect.center().y;
 
@@ -236,7 +235,7 @@ pub fn show(
                                 let (rect, resp) =
                                     ui.allocate_exact_size(egui::vec2(row_w, 22.0), Sense::click());
                                 if is_selected || resp.hovered() {
-                                    ui.painter().rect_filled(rect, 4.0, ACTIVE_ITEM_BG);
+                                    ui.painter().rect_filled(rect, 4.0, color(theme.active));
                                 }
                                 let label = view.chapters[idx].display_name();
                                 ui.painter().text(
@@ -245,9 +244,9 @@ pub fn show(
                                     format!("📄 {label}"),
                                     egui::FontId::proportional(12.5),
                                     if is_selected {
-                                        Color32::WHITE
+                                        color(theme.text)
                                     } else {
-                                        SUBTLE_TEXT
+                                        color(theme.muted)
                                     },
                                 );
                                 if resp.clicked() {
@@ -275,7 +274,7 @@ pub fn show(
                     egui::RichText::new("characters")
                         .size(12.0)
                         .strong()
-                        .color(SECTION_TEXT),
+                        .color(color(theme.muted)),
                 );
                 characters_row_center_y = lbl.rect.center().y;
 
@@ -308,7 +307,8 @@ pub fn show(
                         for idx in 0..view.characters.len() {
                             let target = (WorkbenchSection::Characters, idx);
                             let is_renaming = state.renaming_target == Some(target);
-                            let is_selected = view.active_section == Some(WorkbenchSection::Characters)
+                            let is_selected = view.active_section
+                                == Some(WorkbenchSection::Characters)
                                 && view.active_index == Some(idx);
 
                             if is_renaming {
@@ -338,7 +338,7 @@ pub fn show(
                                 let (rect, resp) =
                                     ui.allocate_exact_size(egui::vec2(row_w, 22.0), Sense::click());
                                 if is_selected || resp.hovered() {
-                                    ui.painter().rect_filled(rect, 4.0, ACTIVE_ITEM_BG);
+                                    ui.painter().rect_filled(rect, 4.0, color(theme.active));
                                 }
                                 let label = view.characters[idx].display_name();
                                 ui.painter().text(
@@ -347,9 +347,9 @@ pub fn show(
                                     format!("🪪 {label}"),
                                     egui::FontId::proportional(12.5),
                                     if is_selected {
-                                        Color32::WHITE
+                                        color(theme.text)
                                     } else {
-                                        SUBTLE_TEXT
+                                        color(theme.muted)
                                     },
                                 );
                                 if resp.clicked() {
@@ -377,7 +377,7 @@ pub fn show(
                     egui::RichText::new("worldbuilding")
                         .size(12.0)
                         .strong()
-                        .color(SECTION_TEXT),
+                        .color(color(theme.muted)),
                 );
                 world_row_center_y = lbl.rect.center().y;
 
@@ -410,9 +410,9 @@ pub fn show(
                         for idx in 0..view.worldbuilding.len() {
                             let target = (WorkbenchSection::Worldbuilding, idx);
                             let is_renaming = state.renaming_target == Some(target);
-                            let is_selected =
-                                view.active_section == Some(WorkbenchSection::Worldbuilding)
-                                    && view.active_index == Some(idx);
+                            let is_selected = view.active_section
+                                == Some(WorkbenchSection::Worldbuilding)
+                                && view.active_index == Some(idx);
 
                             if is_renaming {
                                 let resp = ui.add(
@@ -441,7 +441,7 @@ pub fn show(
                                 let (rect, resp) =
                                     ui.allocate_exact_size(egui::vec2(row_w, 22.0), Sense::click());
                                 if is_selected || resp.hovered() {
-                                    ui.painter().rect_filled(rect, 4.0, ACTIVE_ITEM_BG);
+                                    ui.painter().rect_filled(rect, 4.0, color(theme.active));
                                 }
                                 let label = view.worldbuilding[idx].display_name();
                                 ui.painter().text(
@@ -450,9 +450,9 @@ pub fn show(
                                     format!("🌍 {label}"),
                                     egui::FontId::proportional(12.5),
                                     if is_selected {
-                                        Color32::WHITE
+                                        color(theme.text)
                                     } else {
-                                        SUBTLE_TEXT
+                                        color(theme.muted)
                                     },
                                 );
                                 if resp.clicked() {

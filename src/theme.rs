@@ -1,0 +1,125 @@
+//! Colores de la interfaz. Se guardan en `preferences.json` junto al ejecutable.
+
+use eframe::egui::{self, Color32, Stroke};
+use serde::{Deserialize, Serialize};
+use std::{env, fs, path::PathBuf};
+
+const PREFERENCES_FILE: &str = "preferences.json";
+
+type Rgb = [u8; 3];
+
+pub fn color([r, g, b]: Rgb) -> Color32 {
+    Color32::from_rgb(r, g, b)
+}
+
+#[derive(Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Palette {
+    pub background: Rgb,
+    pub panel: Rgb,
+    pub tab_bar: Rgb,
+    pub editor: Rgb,
+    pub card: Rgb,
+    pub active: Rgb,
+    pub border: Rgb,
+    pub accent: Rgb,
+    pub text: Rgb,
+    pub muted: Rgb,
+}
+
+impl Default for Palette {
+    fn default() -> Self {
+        Self::DARK
+    }
+}
+
+impl Palette {
+    pub const DARK: Palette = Palette {
+        background: [28, 26, 30],
+        panel: [28, 26, 30],
+        tab_bar: [22, 20, 24],
+        editor: [38, 36, 40],
+        card: [38, 36, 40],
+        active: [44, 41, 49],
+        border: [95, 90, 106],
+        accent: [110, 90, 160],
+        text: [235, 232, 240],
+        muted: [165, 160, 172],
+    };
+
+    pub const MIDNIGHT: Palette = Palette {
+        background: [14, 18, 30],
+        panel: [18, 23, 38],
+        tab_bar: [12, 15, 26],
+        editor: [24, 30, 48],
+        card: [24, 30, 48],
+        active: [36, 46, 74],
+        border: [70, 84, 125],
+        accent: [64, 110, 190],
+        text: [228, 234, 248],
+        muted: [145, 158, 190],
+    };
+
+    pub const LIGHT: Palette = Palette {
+        background: [236, 233, 228],
+        panel: [246, 244, 240],
+        tab_bar: [226, 222, 216],
+        editor: [214, 210, 204],
+        card: [250, 249, 246],
+        active: [218, 211, 230],
+        border: [170, 163, 178],
+        accent: [170, 145, 220],
+        text: [35, 32, 40],
+        muted: [95, 88, 105],
+    };
+
+    pub const PRESETS: [(&'static str, Palette); 3] = [
+        ("Oscuro", Self::DARK),
+        ("Medianoche", Self::MIDNIGHT),
+        ("Claro", Self::LIGHT),
+    ];
+
+    /// Aplica la paleta a los widgets de egui (botones, ventanas, textos…).
+    pub fn apply(&self, ctx: &egui::Context) {
+        let [r, g, b] = self.background.map(u32::from);
+        let light = r * 299 + g * 587 + b * 114 > 128_000;
+        let (theme, mut v) = if light {
+            (egui::Theme::Light, egui::Visuals::light())
+        } else {
+            (egui::Theme::Dark, egui::Visuals::dark())
+        };
+        v.panel_fill = color(self.panel);
+        v.window_fill = color(self.card);
+        v.extreme_bg_color = color(self.background);
+        v.window_stroke = Stroke::new(1.0_f32, color(self.border));
+        v.selection.bg_fill = color(self.accent);
+        v.selection.stroke.color = color(self.text);
+        v.override_text_color = Some(color(self.text));
+        for w in [&mut v.widgets.inactive, &mut v.widgets.open] {
+            w.weak_bg_fill = color(self.active);
+            w.bg_fill = color(self.active);
+        }
+        v.widgets.hovered.weak_bg_fill = color(self.accent);
+        v.widgets.hovered.bg_fill = color(self.accent);
+        ctx.set_theme(theme);
+        ctx.set_visuals(v);
+    }
+
+    fn path() -> PathBuf {
+        env::current_exe()
+            .ok()
+            .and_then(|exe| exe.parent().map(|d| d.join(PREFERENCES_FILE)))
+            .unwrap_or_else(|| PathBuf::from(PREFERENCES_FILE))
+    }
+
+    pub fn load() -> Self {
+        fs::read_to_string(Self::path())
+            .ok()
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default()
+    }
+
+    pub fn save(&self) -> std::io::Result<()> {
+        fs::write(Self::path(), serde_json::to_string_pretty(self)?)
+    }
+}

@@ -1,3 +1,4 @@
+use crate::theme::Palette;
 use eframe::egui::{pos2, vec2, Color32, FontFamily, FontId, Pos2, Vec2};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -44,11 +45,7 @@ pub struct ChapterItem {
 
 impl ChapterItem {
     pub fn new(index: usize, title: String, text: String) -> Self {
-        Self {
-            index,
-            title,
-            text,
-        }
+        Self { index, title, text }
     }
 
     pub fn display_name(&self) -> String {
@@ -334,6 +331,10 @@ impl PageFormat {
 
 /// Ajustes de pantalla (no cambian el documento).
 pub struct ViewSettings {
+    pub theme: Palette,
+    pub show_preferences: bool,
+    /// Hay cambios de color pendientes de guardar.
+    pub theme_dirty: bool,
     pub font_names: Vec<String>,
     pub zoom: f32,
     /// Si es true, ajusta la hoja para ocupar casi todo el alto visible con margen.
@@ -365,6 +366,9 @@ pub struct ViewSettings {
 impl ViewSettings {
     pub fn new(font_names: Vec<String>) -> Self {
         Self {
+            theme: Palette::load(),
+            show_preferences: false,
+            theme_dirty: false,
             font_names,
             zoom: 1.0,
             fit: true,

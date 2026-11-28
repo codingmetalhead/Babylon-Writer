@@ -1,26 +1,24 @@
 use crate::{
     document::{load_recent_projects, save_recent_projects, Document},
     fonts,
-    novel_format::{is_novel_path, NovelProjectData, NOVEL_FORMAT_VERSION},
+    novel_format::{NovelProjectData, NOVEL_FORMAT_VERSION},
     settings::{
-        character_sheet_template, worldbuilding_template, ChapterItem, OpenTab, StartScreen,
-        ViewSettings, WorkbenchEntry, WorkbenchSection,
+        character_sheet_template, worldbuilding_template, ChapterItem, StartScreen, ViewSettings,
+        WorkbenchEntry, WorkbenchSection,
     },
-    ui::{self, workspace::open_and_focus_tab, Actions},
+    ui::{self, splash::Splash, workspace::open_and_focus_tab, Actions},
+    NORMAL_SIZE,
 };
-use eframe::egui::{self, Align2, Color32, Frame, Margin, Stroke, TextEdit, Vec2, Window};
+use eframe::egui;
 use std::path::PathBuf;
 
-const CLEAR_BG: Color32 = Color32::from_rgb(28, 26, 30);
-const TAB_BAR_BG: Color32 = Color32::from_rgb(22, 20, 24);
-const TAB_ACTIVE_BG: Color32 = Color32::from_rgb(44, 41, 49);
-const CARD_BG: Color32 = Color32::from_rgb(38, 36, 40);
-const MUTED_TEXT: Color32 = Color32::from_rgb(165, 160, 172);
-
 pub struct NovelEditor {
-    doc: Document,
-    view: ViewSettings,
+    pub(crate) doc: Document,
+    pub(crate) view: ViewSettings,
     pages: usize,
+    /// `Some` mientras se muestra la pantalla de carga.
+    splash: Option<Splash>,
+    last_monitor_size: Option<egui::Vec2>,
 }
 
 impl NovelEditor {
@@ -28,7 +26,6 @@ impl NovelEditor {
         let names = fonts::setup_fonts(&cc.egui_ctx);
         // Ctrl +/- controla el zoom de la hoja, no el de toda la interfaz.
         cc.egui_ctx.options_mut(|o| o.zoom_with_keyboard = false);
-        cc.egui_ctx.set_visuals(egui::Visuals::dark());
 
         let mut doc = Document::new();
         doc.format.font = names.first().cloned();
@@ -36,15 +33,26 @@ impl NovelEditor {
 
         let mut view = ViewSettings::new(names);
         view.recent_files = load_recent_projects();
+        view.theme.apply(&cc.egui_ctx);
 
         Self {
             doc,
             view,
             pages: 1,
+            splash: Some(Splash::new(&cc.egui_ctx)),
+            last_monitor_size: None,
         }
     }
 
-    fn push_recent(&mut self, path: PathBuf) {
+    fn center_normal_window(&self, ctx: &egui::Context) {
+        if let Some(mon) = ctx.input(|i| i.viewport().monitor_size) {
+            let x = ((mon.x - NORMAL_SIZE[0]) * 0.5).max(0.0);
+            let y = ((mon.y - NORMAL_SIZE[1]) * 0.5).max(0.0);
+            ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(egui::pos2(x, y)));
+        }
+    }
+
+    pub(crate) fn push_recent(&mut self, path: PathBuf) {
         self.view.recent_files.retain(|p| p != &path);
         self.view.recent_files.insert(0, path);
         self.view.recent_files.truncate(8);
@@ -65,7 +73,7 @@ impl NovelEditor {
         }
     }
 
-    fn apply_project_data(&mut self, data: NovelProjectData) {
+    pub(crate) fn apply_project_data(&mut self, data: NovelProjectData) {
         self.view.chapters = data.chapters;
         self.view.characters = data.characters;
         self.view.worldbuilding = data.worldbuilding;
@@ -80,7 +88,12 @@ impl NovelEditor {
             open_and_focus_tab(sec, idx, &mut self.doc, &mut self.view);
             self.view.has_pages = true;
         } else if let Some(first_tab) = self.view.open_tabs.first().copied() {
-            open_and_focus_tab(first_tab.section, first_tab.index, &mut self.doc, &mut self.view);
+            open_and_focus_tab(
+                first_tab.section,
+                first_tab.index,
+                &mut self.doc,
+                &mut self.view,
+            );
             self.view.has_pages = true;
         } else {
             self.view.has_pages = false;
@@ -89,159 +102,7 @@ impl NovelEditor {
         }
     }
 
-    fn tab_label(&self, tab: OpenTab) -> String {
-        match tab.section {
-            WorkbenchSection::Story => self
-                .view
-                .chapters
-                .get(tab.index)
-                .map(|c| format!("📄 {}", c.display_name()))
-                .unwrap_or_else(|| format!("📄 Chapter {}", tab.index + 1)),
-            WorkbenchSection::Characters => self
-                .view
-                .characters
-                .get(tab.index)
-                .map(|c| format!("🪪 {}", c.display_name()))
-                .unwrap_or_else(|| format!("🪪 Character {}", tab.index + 1)),
-            WorkbenchSection::Worldbuilding => self
-                .view
-                .worldbuilding
-                .get(tab.index)
-                .map(|c| format!("🌍 {}", c.display_name()))
-                .unwrap_or_else(|| format!("🌍 World {}", tab.index + 1)),
-        }
-    }
-
-    fn show_tabs_bar(&mut self, ctx: &egui::Context) {
-        if self.view.open_tabs.is_empty() {
-            return;
-        }
-
-        let mut select_tab: Option<OpenTab> = None;
-        let mut close_tab_pos: Option<usize> = None;
-
-        egui::TopBottomPanel::top("editor_tabs_bar")
-            .exact_height(30.0)
-            .frame(Frame::new().fill(TAB_BAR_BG).inner_margin(Margin::symmetric(6, 3)))
-            .show(ctx, |ui| {
-                ui.painter().rect_filled(ui.max_rect(), 0.0, TAB_BAR_BG);
-                egui::ScrollArea::horizontal()
-                    .auto_shrink([false, true])
-                    .show(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            for (pos, tab) in self.view.open_tabs.iter().copied().enumerate() {
-                                let is_active = self.view.active_section == Some(tab.section)
-                                    && self.view.active_index == Some(tab.index);
-
-                                let label_txt = self.tab_label(tab);
-                                let galley = ui.painter().layout_no_wrap(
-                                    label_txt.clone(),
-                                    egui::FontId::proportional(12.0),
-                                    Color32::WHITE,
-                                );
-                                let tab_w = (galley.size().x + 34.0).clamp(90.0, 210.0);
-                                let (rect, resp) = ui.allocate_exact_size(
-                                    egui::vec2(tab_w, 24.0),
-                                    egui::Sense::click(),
-                                );
-
-                                let fill = if is_active {
-                                    TAB_ACTIVE_BG
-                                } else if resp.hovered() {
-                                    Color32::from_rgb(34, 31, 38)
-                                } else {
-                                    Color32::TRANSPARENT
-                                };
-                                ui.painter().rect_filled(rect, 4.0, fill);
-                                if is_active {
-                                    ui.painter().line_segment(
-                                        [
-                                            egui::pos2(rect.left() + 4.0, rect.bottom() - 1.0),
-                                            egui::pos2(rect.right() - 4.0, rect.bottom() - 1.0),
-                                        ],
-                                        Stroke::new(2.0_f32, Color32::from_rgb(175, 170, 182)),
-                                    );
-                                }
-
-                                ui.painter().text(
-                                    egui::pos2(rect.left() + 8.0, rect.center().y),
-                                    Align2::LEFT_CENTER,
-                                    label_txt,
-                                    egui::FontId::proportional(12.0),
-                                    if is_active {
-                                        Color32::WHITE
-                                    } else {
-                                        MUTED_TEXT
-                                    },
-                                );
-
-                                let close_rect = egui::Rect::from_center_size(
-                                    egui::pos2(rect.right() - 12.0, rect.center().y),
-                                    egui::vec2(14.0, 14.0),
-                                );
-                                let close_hovered = ui
-                                    .input(|i| i.pointer.hover_pos())
-                                    .is_some_and(|p| close_rect.contains(p));
-                                ui.painter().text(
-                                    close_rect.center(),
-                                    Align2::CENTER_CENTER,
-                                    "×",
-                                    egui::FontId::proportional(12.5),
-                                    if close_hovered {
-                                        Color32::WHITE
-                                    } else {
-                                        MUTED_TEXT
-                                    },
-                                );
-
-                                if resp.clicked() {
-                                    if close_hovered {
-                                        close_tab_pos = Some(pos);
-                                    } else if !is_active {
-                                        select_tab = Some(tab);
-                                    }
-                                }
-                            }
-                        });
-                    });
-            });
-
-        if let Some(tab) = select_tab {
-            self.save_active_item();
-            open_and_focus_tab(tab.section, tab.index, &mut self.doc, &mut self.view);
-        }
-
-        if let Some(pos) = close_tab_pos {
-            self.save_active_item();
-            let closed = self.view.open_tabs.remove(pos);
-            let was_active = self.view.active_section == Some(closed.section)
-                && self.view.active_index == Some(closed.index);
-
-            if was_active {
-                if let Some(next_tab) = self
-                    .view
-                    .open_tabs
-                    .get(pos.min(self.view.open_tabs.len().saturating_sub(1)))
-                    .copied()
-                {
-                    open_and_focus_tab(
-                        next_tab.section,
-                        next_tab.index,
-                        &mut self.doc,
-                        &mut self.view,
-                    );
-                } else {
-                    self.view.active_section = None;
-                    self.view.active_index = None;
-                    self.view.has_pages = false;
-                    self.doc.text.clear();
-                    self.doc.format.header.clear();
-                }
-            }
-        }
-    }
-
-    fn save_active_item(&mut self) {
+    pub(crate) fn save_active_item(&mut self) {
         let Some(section) = self.view.active_section else {
             return;
         };
@@ -323,12 +184,9 @@ impl NovelEditor {
 
         let num = self.view.worldbuilding.len() + 1;
         let template = worldbuilding_template(num);
-        self.view.worldbuilding.push(WorkbenchEntry::new(
-            num,
-            "World",
-            String::new(),
-            template,
-        ));
+        self.view
+            .worldbuilding
+            .push(WorkbenchEntry::new(num, "World", String::new(), template));
         let new_idx = self.view.worldbuilding.len() - 1;
 
         self.view.workspace_empty = false;
@@ -341,7 +199,7 @@ impl NovelEditor {
         );
     }
 
-    fn reset_project_sections(&mut self) {
+    pub(crate) fn reset_project_sections(&mut self) {
         self.view.chapters.clear();
         self.view.characters.clear();
         self.view.worldbuilding.clear();
@@ -349,215 +207,40 @@ impl NovelEditor {
         self.view.active_section = None;
         self.view.active_index = None;
     }
-
-    fn show_start_window(&mut self, ctx: &egui::Context) {
-        egui::CentralPanel::default()
-            .frame(Frame::new().fill(CLEAR_BG))
-            .show(ctx, |ui| {
-                ui.painter().rect_filled(ui.max_rect(), 0.0, CLEAR_BG);
-            });
-
-        let window_title = match self.view.start_screen {
-            StartScreen::Home => "Inicio",
-            StartScreen::NewTemplate => "Nuevo proyecto",
-            StartScreen::NameProject => "Nombre del proyecto",
-            StartScreen::Editor => return,
-        };
-
-        let mut open = true;
-        Window::new(window_title)
-            .open(&mut open)
-            .collapsible(false)
-            .resizable(false)
-            .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
-            .fixed_size(Vec2::new(340.0, 0.0))
-            .frame(
-                Frame::new()
-                    .fill(CARD_BG)
-                    .stroke(Stroke::new(1.0_f32, Color32::from_rgb(75, 70, 84)))
-                    .corner_radius(8.0)
-                    .inner_margin(Margin::symmetric(20, 16)),
-            )
-            .show(ctx, |ui| {
-                ui.set_width(300.0);
-
-                match self.view.start_screen {
-                    StartScreen::Home => {
-                        ui.label(
-                            egui::RichText::new("Selecciona una opción")
-                                .size(13.0)
-                                .color(MUTED_TEXT),
-                        );
-                        ui.add_space(12.0);
-
-                        if ui
-                            .add_sized([300.0, 32.0], egui::Button::new("Nuevo"))
-                            .clicked()
-                        {
-                            self.view.start_screen = StartScreen::NewTemplate;
-                        }
-
-                        ui.add_space(6.0);
-
-                        if ui
-                            .add_sized([300.0, 32.0], egui::Button::new("Cargar"))
-                            .clicked()
-                        {
-                            if let Some((path, data)) = self.doc.open_novel_dialog() {
-                                self.push_recent(path);
-                                self.apply_project_data(data);
-                                self.view.start_screen = StartScreen::Editor;
-                            }
-                        }
-
-                        ui.add_space(10.0);
-                        ui.separator();
-                        ui.add_space(6.0);
-                        ui.label(
-                            egui::RichText::new("Recientes")
-                                .size(12.0)
-                                .strong()
-                                .color(MUTED_TEXT),
-                        );
-                        ui.add_space(4.0);
-
-                        if self.view.recent_files.is_empty() {
-                            ui.label(
-                                egui::RichText::new("Sin proyectos recientes")
-                                    .size(12.0)
-                                    .color(MUTED_TEXT),
-                            );
-                        } else {
-                            let recents = self.view.recent_files.clone();
-                            for path in recents {
-                                let label = path
-                                    .file_stem()
-                                    .and_then(|s| s.to_str())
-                                    .unwrap_or("Proyecto")
-                                    .to_owned();
-                                if ui
-                                    .add_sized(
-                                        [300.0, 24.0],
-                                        egui::Button::new(format!("📄 {label}")).frame(false),
-                                    )
-                                    .clicked()
-                                {
-                                    self.push_recent(path.clone());
-                                    if is_novel_path(&path) {
-                                        if let Ok(data) = self.doc.load_novel_project(path) {
-                                            self.apply_project_data(data);
-                                            self.view.start_screen = StartScreen::Editor;
-                                        }
-                                    } else {
-                                        self.doc.open_path(path);
-                                        self.reset_project_sections();
-                                        let title = self.doc.format.header.clone();
-                                        self.view
-                                            .chapters
-                                            .push(ChapterItem::new(1, title, self.doc.text.clone()));
-                                        self.view.open_tabs.push(OpenTab {
-                                            section: WorkbenchSection::Story,
-                                            index: 0,
-                                        });
-                                        self.view.active_section = Some(WorkbenchSection::Story);
-                                        self.view.active_index = Some(0);
-                                        self.view.workspace_empty = false;
-                                        self.view.has_pages = true;
-                                        self.view.start_screen = StartScreen::Editor;
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    StartScreen::NewTemplate => {
-                        ui.label(
-                            egui::RichText::new("Elige una plantilla")
-                                .size(13.0)
-                                .color(MUTED_TEXT),
-                        );
-                        ui.add_space(12.0);
-
-                        if ui
-                            .add_sized([300.0, 34.0], egui::Button::new("Blank"))
-                            .clicked()
-                        {
-                            self.view.new_project_name.clear();
-                            self.view.start_screen = StartScreen::NameProject;
-                        }
-
-                        ui.add_space(12.0);
-
-                        if ui.button("← Volver").clicked() {
-                            self.view.start_screen = StartScreen::Home;
-                        }
-                    }
-
-                    StartScreen::NameProject => {
-                        ui.label(
-                            egui::RichText::new("Escribe el nombre del proyecto")
-                                .size(13.0)
-                                .color(MUTED_TEXT),
-                        );
-                        ui.add_space(8.0);
-
-                        let resp = ui.add(
-                            TextEdit::singleline(&mut self.view.new_project_name)
-                                .hint_text("Ej. Mi novela")
-                                .desired_width(300.0),
-                        );
-                        resp.request_focus();
-
-                        ui.add_space(10.0);
-
-                        let enter_pressed = ui.input(|i| i.key_pressed(egui::Key::Enter));
-                        let confirm = ui
-                            .add_sized([300.0, 32.0], egui::Button::new("Crear"))
-                            .clicked()
-                            || (resp.lost_focus() && enter_pressed);
-
-                        if confirm && !self.view.new_project_name.trim().is_empty() {
-                            let font_backup = self.doc.format.font.clone();
-                            self.doc = Document::new();
-                            self.doc.format.font = font_backup;
-                            self.doc.format.sanitize();
-                            let name = self.view.new_project_name.trim().to_owned();
-                            self.doc.set_project_name(&name);
-                            self.doc.dirty = false;
-                            self.reset_project_sections();
-                            self.view.workspace_empty = true;
-                            self.view.has_pages = false;
-                            self.view.start_screen = StartScreen::Editor;
-                        }
-
-                        ui.add_space(8.0);
-
-                        if ui.button("← Volver").clicked() {
-                            self.view.start_screen = StartScreen::NewTemplate;
-                        }
-                    }
-
-                    StartScreen::Editor => {}
-                }
-            });
-
-        if !open {
-            if self.view.start_screen == StartScreen::Home {
-                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-            } else {
-                self.view.start_screen = StartScreen::Home;
-            }
-        }
-    }
 }
 
 impl eframe::App for NovelEditor {
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
-        let [r, g, b, _] = CLEAR_BG.to_srgba_unmultiplied();
-        [r as f32 / 255.0, g as f32 / 255.0, b as f32 / 255.0, 1.0]
+        if self.splash.is_some() {
+            // Fondo completamente transparente durante la pantalla de carga.
+            [0.0, 0.0, 0.0, 0.0]
+        } else {
+            let [r, g, b] = self.view.theme.background;
+            [r as f32 / 255.0, g as f32 / 255.0, b as f32 / 255.0, 1.0]
+        }
     }
 
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        if let Some(splash) = &mut self.splash {
+            if splash.show(ctx, &self.view.theme) {
+                self.splash = None;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Decorations(true));
+                ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(
+                    NORMAL_SIZE[0],
+                    NORMAL_SIZE[1],
+                )));
+                self.center_normal_window(ctx);
+                self.last_monitor_size = ctx.input(|i| i.viewport().monitor_size);
+            }
+            return;
+        }
+
+        let monitor_size = ctx.input(|i| i.viewport().monitor_size);
+        if monitor_size.is_some() && monitor_size != self.last_monitor_size {
+            self.last_monitor_size = monitor_size;
+            self.center_normal_window(ctx);
+        }
+
         if self.view.start_screen != StartScreen::Editor {
             self.show_start_window(ctx);
             ctx.send_viewport_cmd(egui::ViewportCommand::Title(
@@ -600,40 +283,14 @@ impl eframe::App for NovelEditor {
             self.save_active_item();
         } else {
             self.pages = 0;
-            egui::CentralPanel::default()
-                .frame(Frame::new().fill(CLEAR_BG))
-                .show(ctx, |ui| {
-                    ui.painter().rect_filled(ui.max_rect(), 0.0, CLEAR_BG);
-                    ui.centered_and_justified(|ui| {
-                        ui.label(
-                            egui::RichText::new(
-                                "Proyecto en blanco — usa '+' en story, characters o worldbuilding",
-                            )
-                            .size(14.0)
-                            .color(MUTED_TEXT),
-                        );
-                    });
-                });
+            ui::overlays::empty_project(ctx, &self.view.theme);
         }
 
         if self.view.focus_mode {
-            Window::new("salir_concentracion")
-                .title_bar(false)
-                .resizable(false)
-                .collapsible(false)
-                .anchor(Align2::RIGHT_TOP, egui::vec2(-16.0, 16.0))
-                .frame(
-                    Frame::new()
-                        .fill(CLEAR_BG)
-                        .stroke(Stroke::new(1.0_f32, Color32::from_rgb(95, 90, 102)))
-                        .inner_margin(Margin::symmetric(10, 6)),
-                )
-                .show(ctx, |ui| {
-                    if ui.button("Salir de concentración (Esc)").clicked() {
-                        self.view.focus_mode = false;
-                    }
-                });
+            ui::overlays::exit_focus(ctx, &mut self.view);
         }
+
+        ui::preferences::show(ctx, &mut self.view);
 
         ctx.send_viewport_cmd(egui::ViewportCommand::Title(self.doc.window_title()));
     }

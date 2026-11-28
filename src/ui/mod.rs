@@ -1,12 +1,16 @@
 use crate::settings::Alignment;
-use eframe::egui::Color32;
 
 pub mod editor;
 pub mod layout;
 pub mod menu;
+pub mod overlays;
 pub mod panel;
+pub mod preferences;
 pub mod shortcuts;
+pub mod splash;
+pub mod start;
 pub mod status_bar;
+pub mod tabs;
 pub mod workspace;
 
 /// Algo que se inserta en el cursor.
@@ -52,9 +56,4 @@ pub struct Actions {
     pub zoom_step: i32,
     pub align: Option<Alignment>,
     pub insert: Option<Insert>,
-}
-
-/// Fondo oscuro semitransparente de las barras superior e inferior.
-pub fn bar_fill() -> Color32 {
-    Color32::from_black_alpha(90)
 }

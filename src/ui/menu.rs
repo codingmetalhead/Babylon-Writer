@@ -2,10 +2,9 @@ use super::{Actions, Insert};
 use crate::{
     document::Document,
     settings::{Alignment, Paper, ViewSettings},
+    theme::color,
 };
-use eframe::egui::{self, Button, Color32, Context, Frame};
-
-const BAR_BG: Color32 = Color32::from_rgb(28, 26, 30);
+use eframe::egui::{self, Button, Context, Frame};
 
 fn item(ui: &mut egui::Ui, text: &str, shortcut: &str) -> bool {
     let clicked = ui.add(Button::new(text).shortcut_text(shortcut)).clicked();
@@ -16,10 +15,11 @@ fn item(ui: &mut egui::Ui, text: &str, shortcut: &str) -> bool {
 }
 
 pub fn show(ctx: &Context, _doc: &Document, view: &mut ViewSettings, a: &mut Actions) {
+    let bg = color(view.theme.panel);
     egui::TopBottomPanel::top("menu")
-        .frame(Frame::new().fill(BAR_BG).inner_margin(6.0))
+        .frame(Frame::new().fill(bg).inner_margin(6.0))
         .show(ctx, |ui| {
-            ui.painter().rect_filled(ui.max_rect(), 0.0, BAR_BG);
+            ui.painter().rect_filled(ui.max_rect(), 0.0, bg);
             egui::menu::bar(ui, |ui| {
                 ui.menu_button("Archivo", |ui| {
                     a.new_doc |= item(ui, "Nuevo", "Ctrl+N");
@@ -54,6 +54,9 @@ pub fn show(ctx: &Context, _doc: &Document, view: &mut ViewSettings, a: &mut Act
                     ui.radio_value(&mut view.paper, Paper::Cream, "Crema");
                     ui.radio_value(&mut view.paper, Paper::Dark, "Oscuro");
                 });
+                if ui.button("Preferencias").clicked() {
+                    view.show_preferences = true;
+                }
             });
         });
 }

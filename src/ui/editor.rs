@@ -5,6 +5,7 @@ use super::{
 use crate::{
     document::{split_marker, Document, Inline, PAGE_BREAK},
     settings::{Alignment, ViewSettings, WorkbenchSection, PX_PER_MM},
+    theme::color,
 };
 use eframe::egui::{
     self,
@@ -23,9 +24,6 @@ const VERTICAL_BREATHING_MARGIN: f32 = 72.0;
 
 /// Margen horizontal mínimo de respiro a los lados de la hoja.
 const HORIZONTAL_BREATHING_MARGIN: f32 = 64.0;
-
-/// Color sólido del fondo detrás de las hojas.
-const WORKSPACE_BG: Color32 = Color32::from_rgb(38, 36, 40);
 
 #[derive(Default, Clone)]
 struct ChapterMeta {
@@ -393,7 +391,9 @@ fn draw_editable_band(
         .allocate_new_ui(
             UiBuilder::new()
                 .max_rect(rect)
-                .layout(egui::Layout::centered_and_justified(egui::Direction::LeftToRight)),
+                .layout(egui::Layout::centered_and_justified(
+                    egui::Direction::LeftToRight,
+                )),
             |ui| {
                 ui.visuals_mut().text_cursor.stroke = Stroke::new(1.5_f32, color);
                 let mut te = TextEdit::singleline(text)
@@ -426,10 +426,12 @@ pub fn show(ctx: &Context, doc: &mut Document, view: &mut ViewSettings) -> usize
         .data(|d| d.get_temp::<HashMap<usize, ChapterMeta>>(Id::new("chapters_meta_store")))
         .unwrap_or_default();
 
+    let workspace_bg = color(view.theme.editor);
+
     egui::CentralPanel::default()
-        .frame(Frame::new().fill(WORKSPACE_BG))
+        .frame(Frame::new().fill(workspace_bg))
         .show(ctx, |ui| {
-            ui.painter().rect_filled(ui.max_rect(), 0.0, WORKSPACE_BG);
+            ui.painter().rect_filled(ui.max_rect(), 0.0, workspace_bg);
 
             // Ctrl + rueda del ratón: zoom manual (desactiva el ajuste automático).
             if ui.ui_contains_pointer() {
@@ -480,7 +482,7 @@ pub fn show(ctx: &Context, doc: &mut Document, view: &mut ViewSettings) -> usize
                     count as f32 * (m.page_h + PAGE_GAP) + PAGE_GAP,
                 );
                 let (area, background) = ui.allocate_exact_size(area_size, Sense::click());
-                ui.painter().rect_filled(area, 0.0, WORKSPACE_BG);
+                ui.painter().rect_filled(area, 0.0, workspace_bg);
                 let x = area.center().x - m.page_w / 2.0;
 
                 for page in 0..count {
@@ -489,13 +491,8 @@ pub fn show(ctx: &Context, doc: &mut Document, view: &mut ViewSettings) -> usize
                         Rect::from_min_size(egui::pos2(x, y), egui::vec2(m.page_w, m.page_h));
                     let has_chapter_header =
                         chapter_map.contains_key(&page) || (page == 0 && show_default_first);
-                    let zones = compute_zones(
-                        rect,
-                        m,
-                        has_chapter_header,
-                        show_subtitle,
-                        show_footer,
-                    );
+                    let zones =
+                        compute_zones(rect, m, has_chapter_header, show_subtitle, show_footer);
 
                     if ui.is_rect_visible(rect) {
                         draw_page_chrome(
@@ -515,9 +512,7 @@ pub fn show(ctx: &Context, doc: &mut Document, view: &mut ViewSettings) -> usize
                             let dirty = &mut doc.dirty;
                             let title_hint = if page == 0 {
                                 match view.active_section {
-                                    Some(WorkbenchSection::Characters) => {
-                                        "Nombre del personaje…"
-                                    }
+                                    Some(WorkbenchSection::Characters) => "Nombre del personaje…",
                                     Some(WorkbenchSection::Worldbuilding) => {
                                         "Nombre de la entrada…"
                                     }

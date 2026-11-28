@@ -34,6 +34,10 @@ Desarrollado en **Rust** con `eframe` / `egui`, **Babylon** está pensado para e
 
 * **Fuentes personalizadas (`fonts/`):** Añade tipografías `.ttf` o `.otf` en la carpeta `fonts/` para adaptar la estética del manuscrito.
 
+* **Preferencias:** Elige un tema (Oscuro, Medianoche, Claro) o personaliza los colores; se guardan en `preferences.json`.
+
+* **Icono:** Coloca tu icono en `source/babylon.ico`.
+
 * **Modo concentración:** Oculta distracciones (`F11` / `Esc`) para enfocarte en la escritura.
 
 ## Compilación y ejecución

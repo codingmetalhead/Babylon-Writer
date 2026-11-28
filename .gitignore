@@ -4,6 +4,7 @@
 
 # Estado local de ejecución y proyectos recientes
 recent_projects.json
+preferences.json
 *.novel.bak
 
 # Editores y sistema
