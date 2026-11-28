@@ -741,7 +741,7 @@ impl NovelEditor {
         let template = worldbuilding_template(num, self.view.language);
         self.view
             .worldbuilding
-            .push(WorkbenchEntry::new(num, "World", String::new(), template));
+            .push(WorkbenchEntry::new(num, "Entry", String::new(), template));
         let new_idx = self.view.worldbuilding.len() - 1;
 
         self.view.workspace_empty = false;

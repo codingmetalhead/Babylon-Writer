@@ -663,19 +663,20 @@ pub fn show_in(
 
                     if has_chapter_header {
                         let dirty = &mut doc.dirty;
+                        let tr = view.language.tr();
                         let title_hint = if page == 0 {
                             match view.active_section {
-                                Some(WorkbenchSection::Characters) => "Nombre del personaje…",
+                                Some(WorkbenchSection::Characters) => tr.editor_character_title_hint,
                                 Some(WorkbenchSection::Worldbuilding) => {
-                                    "Nombre de la entrada…"
+                                    tr.editor_world_title_hint
                                 }
-                                _ => "Título…",
+                                _ => tr.editor_title_hint,
                             }
                         } else {
                             ""
                         };
                         let sub_hint = if page == 0 {
-                            "Descripción o subtítulo…"
+                            tr.editor_subtitle_hint
                         } else {
                             ""
                         };
@@ -735,6 +736,7 @@ pub fn show_in(
                                 );
                             }
                         }
+                    
                     }
                 }
             }
