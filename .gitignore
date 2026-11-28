@@ -13,3 +13,6 @@ preferences.json
 .idea/
 .DS_Store
 Thumbs.db
+*.bak*
+installer/
+*.ps1
