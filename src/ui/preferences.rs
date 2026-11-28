@@ -11,7 +11,8 @@ pub fn show(ctx: &Context, view: &mut ViewSettings) {
     let before_theme = view.theme;
     let before_updates = view.check_updates;
     let before_lang = view.language;
-    let tr = view.language.tr();
+    let lang = view.language;
+    let tr = lang.tr();
 
     Window::new(tr.pref_title)
         .id(Id::new("preferences_window"))
@@ -23,19 +24,20 @@ pub fn show(ctx: &Context, view: &mut ViewSettings) {
 
             ui.label(tr.pref_language);
             egui::ComboBox::from_id_salt("language_selector")
-                .selected_text(view.language.name())
+                .selected_text(lang.name())
                 .show_ui(ui, |ui| {
-                    for lang in Language::ALL {
-                        ui.selectable_value(&mut view.language, lang, lang.name());
+                    for item in Language::ALL {
+                        ui.selectable_value(&mut view.language, item, item.name());
                     }
                 });
 
             ui.separator();
             ui.label(tr.pref_themes);
-            ui.horizontal(|ui| {
-                for (name, preset) in Palette::PRESETS {
-                    if ui.selectable_label(view.theme == preset, name).clicked() {
-                        view.theme = preset;
+            ui.horizontal_wrapped(|ui| {
+                for (idx, (_default_name, preset)) in Palette::PRESETS.iter().enumerate() {
+                    let label = Palette::preset_name(lang, idx);
+                    if ui.selectable_label(view.theme == *preset, label).clicked() {
+                        view.theme = *preset;
                     }
                 }
             });

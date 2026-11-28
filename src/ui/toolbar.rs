@@ -1,16 +1,59 @@
-//! Toolbar vertical izquierdo: elige entre el espacio de trabajo y la torre 3D.
+//! Toolbar vertical izquierdo: elige entre el espacio de trabajo y la torre 3D,
+//! y controla la visibilidad o modo flotante de los paneles laterales.
 
 use crate::{
+    i18n::Language,
     settings::{ViewMode, ViewSettings},
     theme::color,
 };
 use eframe::egui::{
     self, Color32, Context, Frame, Margin, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, Vec2,
 };
+
 const WIDTH: f32 = 50.0;
 const BUTTON: f32 = 36.0;
 
+fn workspace_tip(lang: Language) -> &'static str {
+    match lang {
+        Language::Spanish => "Espacio de trabajo",
+        Language::English => "Workspace",
+        Language::Portuguese => "Espaço de trabalho",
+    }
+}
+
+fn tower_tip(lang: Language) -> &'static str {
+    match lang {
+        Language::Spanish => "Pizarra",
+        Language::English => "Board",
+        Language::Portuguese => "Quadro",
+    }
+}
+
+fn panel_tip(lang: Language, side: PanelSide) -> &'static str {
+    match (lang, side) {
+        (Language::Spanish, PanelSide::Left) => {
+            "Panel izquierdo\nClic: mostrar / ocultar · Clic derecho: flotante"
+        }
+        (Language::Spanish, PanelSide::Right) => {
+            "Panel derecho\nClic: mostrar / ocultar · Clic derecho: flotante"
+        }
+        (Language::English, PanelSide::Left) => {
+            "Left panel\nClick: show / hide · Right-click: floating"
+        }
+        (Language::English, PanelSide::Right) => {
+            "Right panel\nClick: show / hide · Right-click: floating"
+        }
+        (Language::Portuguese, PanelSide::Left) => {
+            "Painel esquerdo\nClique: mostrar / ocultar · Clique direito: flutuante"
+        }
+        (Language::Portuguese, PanelSide::Right) => {
+            "Painel direito\nClique: mostrar / ocultar · Clique direito: flutuante"
+        }
+    }
+}
+
 pub fn show(ctx: &Context, view: &mut ViewSettings) {
+    let lang = view.language;
     let theme = view.theme;
     let bg = color(theme.tab_bar);
 
@@ -23,8 +66,15 @@ pub fn show(ctx: &Context, view: &mut ViewSettings) {
             ui.spacing_mut().item_spacing.y = 8.0;
 
             ui.vertical_centered(|ui| {
-                view_button(ui, view, ViewMode::Workspace, "Espacio de trabajo");
-                view_button(ui, view, ViewMode::Tower, "Pizarra");
+                view_button(ui, view, ViewMode::Workspace, workspace_tip(lang));
+                view_button(ui, view, ViewMode::Tower, tower_tip(lang));
+
+                ui.add_space(4.0);
+                ui.separator();
+                ui.add_space(4.0);
+
+                panel_button(ui, view, PanelSide::Left, lang);
+                panel_button(ui, view, PanelSide::Right, lang);
             });
         });
 }
@@ -68,31 +118,50 @@ fn view_button(ui: &mut egui::Ui, view: &mut ViewSettings, mode: ViewMode, tip: 
     }
 }
 
-/// Una hoja de papel con renglones.
-fn draw_workspace_icon(painter: &egui::Painter, center: Pos2, color: Color32) {
-    let rect = Rect::from_center_size(center + Vec2::new(0.0, 1.0), Vec2::new(15.0, 18.0));
-    painter.rect_stroke(
-        rect,
-        2.0,
-        Stroke::new(1.3_f32, color),
-        StrokeKind::Inside,
+/// Hoja de papel con renglones y esquina superior derecha doblada.
+fn draw_workspace_icon(painter: &egui::Painter, center: Pos2, icon_color: Color32) {
+    let rect = Rect::from_center_size(center + Vec2::new(0.0, 0.5), Vec2::new(15.0, 18.0));
+    let fold = 4.0;
+    let outline = Stroke::new(1.5_f32, icon_color);
+
+    // Contorno con esquina superior derecha recortada/doblada
+    let top_right_notch = Pos2::new(rect.right() - fold, rect.top());
+    let top_right_fold = Pos2::new(rect.right(), rect.top() + fold);
+    painter.add(Shape::closed_line(
+        vec![
+            rect.left_top(),
+            top_right_notch,
+            top_right_fold,
+            rect.right_bottom(),
+            rect.left_bottom(),
+        ],
+        outline,
+    ));
+    painter.line_segment(
+        [top_right_notch, Pos2::new(top_right_notch.x, top_right_fold.y)],
+        Stroke::new(1.1_f32, icon_color),
+    );
+    painter.line_segment(
+        [Pos2::new(top_right_notch.x, top_right_fold.y), top_right_fold],
+        Stroke::new(1.1_f32, icon_color),
     );
 
-    for (i, frac) in [0.7f32, 0.92, 0.5].iter().enumerate() {
-        let y = rect.top() + 5.5 + i as f32 * 3.6;
+    let line_stroke = Stroke::new(1.25_f32, icon_color);
+    for (i, frac) in [0.65_f32, 0.90, 0.52].iter().enumerate() {
+        let y = rect.top() + 7.5 + i as f32 * 3.5;
         painter.line_segment(
             [
                 Pos2::new(rect.left() + 3.5, y),
                 Pos2::new(rect.left() + 3.5 + (rect.width() - 7.0) * frac, y),
             ],
-            Stroke::new(1.1_f32, color),
+            line_stroke,
         );
     }
 }
 
-/// Un cubo isométrico.
-fn draw_tower_icon(painter: &egui::Painter, center: Pos2, color: Color32) {
-    let s = 7.5;
+/// Cubo isométrico con trazo definido y cara superior sutil.
+fn draw_tower_icon(painter: &egui::Painter, center: Pos2, icon_color: Color32) {
+    let s = 7.6;
     let top = Pos2::new(center.x, center.y - s);
     let right = Pos2::new(center.x + s * 0.9, center.y - s * 0.45);
     let bottom = Pos2::new(center.x, center.y + s * 0.1);
@@ -101,7 +170,13 @@ fn draw_tower_icon(painter: &egui::Painter, center: Pos2, color: Color32) {
     let lower_right = Pos2::new(center.x + s * 0.9, center.y + s * 0.4);
     let lower_left = Pos2::new(center.x - s * 0.9, center.y + s * 0.4);
 
-    let stroke = Stroke::new(1.2_f32, color);
+    painter.add(Shape::convex_polygon(
+        vec![top, right, bottom, left],
+        icon_color.gamma_multiply(0.18),
+        Stroke::NONE,
+    ));
+
+    let stroke = Stroke::new(1.45_f32, icon_color);
     painter.add(Shape::closed_line(vec![top, right, bottom, left], stroke));
     painter.add(Shape::closed_line(
         vec![left, lower_left, lower, bottom],
@@ -119,7 +194,7 @@ enum PanelSide {
     Right,
 }
 
-fn panel_button(ui: &mut egui::Ui, view: &mut ViewSettings, side: PanelSide) {
+fn panel_button(ui: &mut egui::Ui, view: &mut ViewSettings, side: PanelSide, lang: Language) {
     let theme = view.theme;
     let visible = match side {
         PanelSide::Left => view.show_workbench,
@@ -152,7 +227,7 @@ fn panel_button(ui: &mut egui::Ui, view: &mut ViewSettings, side: PanelSide) {
     ui.painter().rect_stroke(
         icon,
         2.0,
-        Stroke::new(1.2_f32, icon_color),
+        Stroke::new(1.4_f32, icon_color),
         StrokeKind::Inside,
     );
     let filled = match side {
@@ -160,12 +235,12 @@ fn panel_button(ui: &mut egui::Ui, view: &mut ViewSettings, side: PanelSide) {
         PanelSide::Right => Rect::from_min_max(Pos2::new(icon.center().x, icon.min.y), icon.max),
     };
     if visible {
-        ui.painter().rect_filled(filled.shrink(1.0), 1.0, icon_color);
+        ui.painter().rect_filled(filled.shrink(1.5), 1.5, icon_color);
     }
     if floating {
         ui.painter().circle_filled(
             Pos2::new(icon.right() - 1.0, icon.top() + 1.0),
-            2.5,
+            2.6,
             color(theme.accent),
         );
     }
@@ -173,11 +248,7 @@ fn panel_button(ui: &mut egui::Ui, view: &mut ViewSettings, side: PanelSide) {
     if hovered {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
-    let tip = match side {
-        PanelSide::Left => "Panel izquierdo\nClic: mostrar / ocultar · Clic derecho: flotante",
-        PanelSide::Right => "Panel derecho\nClic: mostrar / ocultar · Clic derecho: flotante",
-    };
-    let resp = resp.on_hover_text(tip);
+    let resp = resp.on_hover_text(panel_tip(lang, side));
     if resp.clicked() {
         match side {
             PanelSide::Left => view.show_workbench = !view.show_workbench,

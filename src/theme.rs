@@ -80,6 +80,24 @@ impl Palette {
         ("Claro", Self::LIGHT),
     ];
 
+    pub fn preset_name(lang: Language, index: usize) -> &'static str {
+        match (lang, index) {
+            (Language::Spanish, 0) => "Oscuro",
+            (Language::Spanish, 1) => "Medianoche",
+            (Language::Spanish, 2) => "Claro",
+
+            (Language::English, 0) => "Dark",
+            (Language::English, 1) => "Midnight",
+            (Language::English, 2) => "Light",
+
+            (Language::Portuguese, 0) => "Escuro",
+            (Language::Portuguese, 1) => "Meia-noite",
+            (Language::Portuguese, 2) => "Claro",
+
+            (_, _) => Self::PRESETS.get(index).map_or("Tema", |p| p.0),
+        }
+    }
+
     /// Aplica la paleta a los widgets de egui (botones, ventanas, textos…).
     pub fn apply(&self, ctx: &egui::Context) {
         let [r, g, b] = self.background.map(u32::from);
