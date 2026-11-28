@@ -6,6 +6,12 @@ use crate::{
 use eframe::egui::{self, Context, Frame, Slider};
 
 pub fn show(ctx: &Context, doc: &Document, view: &mut ViewSettings, pages: usize) {
+    let hovered_pane = ctx
+        .data(|d| d.get_temp::<Option<usize>>(egui::Id::new("hovered_pane")))
+        .flatten();
+    let target_pane = hovered_pane.unwrap_or(view.focused_pane).min(3);
+    let mut pane_zoom_val = view.pane_zoom[target_pane];
+
     egui::TopBottomPanel::bottom("status")
         .frame(Frame::new().fill(color(view.theme.panel)).inner_margin(6.0))
         .show(ctx, |ui| {
@@ -19,7 +25,7 @@ pub fn show(ctx: &Context, doc: &Document, view: &mut ViewSettings, pages: usize
                 ui.label(doc.status.as_str());
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let zoom_resp = ui.add(
-                        Slider::new(&mut view.zoom, 0.5..=3.0)
+                        Slider::new(&mut pane_zoom_val, 0.5..=3.0)
                             .custom_formatter(|v, _| format!("{:.0} %", v * 100.0))
                             .custom_parser(|s| {
                                 s.trim_end_matches([' ', '%'])
@@ -29,7 +35,7 @@ pub fn show(ctx: &Context, doc: &Document, view: &mut ViewSettings, pages: usize
                             }),
                     );
                     if zoom_resp.changed() {
-                        view.fit = false;
+                        view.set_pane_zoom(target_pane, pane_zoom_val);
                     }
                     ui.label("Zoom");
                     ui.separator();

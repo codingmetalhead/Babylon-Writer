@@ -2,17 +2,29 @@
 //! egui solo alinea un bloque entero, así que aquí se mueven las filas a mano.
 
 use crate::{
-    document::{inline_spans, split_marker, Flags, PAGE_BREAK},
+    document::{inline_spans, parse_resource_line, split_marker, Flags, PAGE_BREAK},
     settings::{Alignment, PageFormat, VAlign, PX_PER_MM},
 };
 use eframe::egui::{
+    self,
     epaint::text::{LayoutJob, LayoutSection, Row, TextFormat},
-    pos2, vec2, Color32, FontId, Galley, Rect, Stroke, Ui,
+    pos2, vec2, Color32, FontId, Galley, Id, Pos2, Rect, Stroke, Ui,
 };
-use std::{ops::Range, sync::Arc};
+use std::{collections::HashMap, ops::Range, path::Path, sync::Arc};
 
 /// Espacio entre hojas en pantalla.
 pub const PAGE_GAP: f32 = 24.0;
+
+/// Imagen de recurso ubicada dentro de una página.
+#[derive(Clone)]
+pub struct ResourcePlacement {
+    pub page: usize,
+    pub y_in_page: f32,
+    pub height: f32,
+    pub align: Alignment,
+    pub file_name: String,
+    pub alt: String,
+}
 
 /// Medidas de la hoja en píxeles de pantalla.
 #[derive(Clone, Copy)]
@@ -44,6 +56,7 @@ impl Metrics {
 struct Paragraph {
     align: Alignment,
     page_break: bool,
+    resource: Option<(String, String)>, // (alt, file_name)
 }
 
 fn shift_row(row: &mut Row, dx: f32, dy: f32) {
@@ -66,7 +79,6 @@ fn justify_row(row: &mut Row, width: f32) {
     let Some(first) = row.glyphs.iter().position(|g| !g.chr.is_whitespace()) else {
         return;
     };
-    // Solo los espacios entre palabras; la sangría no se estira.
     let spaces: Vec<f32> = row.glyphs[first..last]
         .iter()
         .filter(|g| g.chr == ' ')
@@ -79,7 +91,6 @@ fn justify_row(row: &mut Row, width: f32) {
     let step = extra / spaces.len() as f32;
     let offset = |x: f32| spaces.iter().filter(|&&s| s < x).count() as f32 * step;
 
-    // Cada letra visible son 4 vértices.
     let range = row.visuals.glyph_vertex_range.clone();
     for quad in row.visuals.mesh.vertices[range].chunks_mut(4) {
         let center = quad.iter().map(|v| v.pos.x).sum::<f32>() / quad.len() as f32;
@@ -95,8 +106,40 @@ fn justify_row(row: &mut Row, width: f32) {
     row.visuals.mesh_bounds.max.x += extra;
 }
 
-/// Devuelve el texto maquetado y el número de páginas.
-/// `bold` es la fuente que se usa en los tramos en negrita.
+fn measure_resource_height(
+    ui: &Ui,
+    file_name: &str,
+    res_dir: Option<&Path>,
+    m: Metrics,
+) -> f32 {
+    let fallback_h = (120.0 * m.scale / PX_PER_MM).clamp(48.0, m.text_h * 0.5);
+    let Some(dir) = res_dir else {
+        return fallback_h;
+    };
+    let full_path = dir.join(file_name);
+    let key = format!("res_dim_{}", full_path.display());
+    let dims: Option<(u32, u32)> = ui.ctx().data(|d| d.get_temp(Id::new(&key)));
+    let (w, h) = match dims {
+        Some(d) => d,
+        None => {
+            if let Ok(size) = image::image_dimensions(&full_path) {
+                ui.ctx().data_mut(|d| d.insert_temp(Id::new(&key), size));
+                size
+            } else {
+                return fallback_h;
+            }
+        }
+    };
+    if w == 0 || h == 0 {
+        return fallback_h;
+    }
+    let max_w = m.text_w.max(32.0);
+    let max_h = (m.text_h * 0.55).max(48.0);
+    let scale = (max_w / w as f32).min(max_h / h as f32).min(1.0);
+    (h as f32 * scale + 12.0 * (m.scale / PX_PER_MM)).clamp(36.0, max_h)
+}
+
+/// Devuelve el texto maquetado, el número de páginas y las imágenes de recursos colocadas.
 pub fn layout(
     ui: &Ui,
     text: &str,
@@ -105,7 +148,8 @@ pub fn layout(
     font: FontId,
     bold: FontId,
     ink: Color32,
-) -> (Arc<Galley>, usize) {
+    res_dir: Option<&Path>,
+) -> (Arc<Galley>, usize, Vec<ResourcePlacement>) {
     let zoom = m.scale / PX_PER_MM;
     let style = TextFormat {
         line_height: Some(font.size * f.line_spacing),
@@ -118,14 +162,13 @@ pub fn layout(
         color: ink.gamma_multiply(0.3),
         ..style.clone()
     };
-    let hidden_break = TextFormat {
+    let hidden_line = TextFormat {
         font_id: FontId::proportional(1.0),
         line_height: Some(0.0),
         color: Color32::TRANSPARENT,
         ..Default::default()
     };
     let line_w = zoom.max(0.5);
-    // Formato de un tramo según sus estilos (negrita, cursiva, subrayado, tachado).
     let styled = |fl: Flags| {
         let mut t = style.clone();
         if fl.bold {
@@ -153,11 +196,12 @@ pub fn layout(
         let body = line.trim_end_matches('\n');
         let (marker, rest) = split_marker(body);
         let page_break = body.trim() == PAGE_BREAK;
+        let resource =
+            parse_resource_line(body).map(|(alt, file)| (alt.to_owned(), file.to_owned()));
+        let is_special = page_break || resource.is_some();
         let align = marker.unwrap_or(f.alignment);
-        // Sangría automática (opcional): no se aplica en líneas centradas,
-        // a la derecha, vacías o que ya empiezan con Tab o espacios.
         let indent = f.auto_indent
-            && !page_break
+            && !is_special
             && matches!(align, Alignment::Left | Alignment::Justify)
             && !rest.is_empty()
             && !rest.starts_with(char::is_whitespace);
@@ -171,7 +215,6 @@ pub fn layout(
         let rest_end = start + body.len();
         let end = start + line.len();
 
-        // La sangría se aplica solo a la primera sección no vacía de la línea.
         let mut push = |range: Range<usize>, format: TextFormat| {
             if range.is_empty() {
                 return;
@@ -183,8 +226,8 @@ pub fn layout(
             });
         };
 
-        if page_break {
-            push(start..rest_end, hidden_break.clone());
+        if is_special {
+            push(start..rest_end, hidden_line.clone());
         } else {
             push(start..rest_start, faded.clone());
             for sp in inline_spans(rest) {
@@ -199,14 +242,18 @@ pub fn layout(
         }
         push(
             rest_end..end,
-            if page_break {
-                hidden_break.clone()
+            if is_special {
+                hidden_line.clone()
             } else {
                 style.clone()
             },
         );
 
-        paragraphs.push(Paragraph { align, page_break });
+        paragraphs.push(Paragraph {
+            align,
+            page_break,
+            resource,
+        });
         start = end;
     }
     if job.sections.is_empty() {
@@ -223,22 +270,49 @@ pub fn layout(
     let stride = m.page_h + PAGE_GAP;
     let (mut page, mut used, mut para) = (0usize, 0.0f32, 0usize);
     let count = g.rows.len();
-    // Para la alineación vertical: página de cada fila y altura usada por página.
     let mut row_page = Vec::with_capacity(count);
     let mut page_used: Vec<f32> = vec![0.0];
-    for (i, row) in g.rows.iter_mut().enumerate() {
-        let (align, page_break) = paragraphs
-            .get(para)
-            .map_or((f.alignment, false), |p| (p.align, p.page_break));
+    let mut placements = Vec::new();
+    let mut emitted_para_res = vec![false; paragraphs.len()];
 
-        let h = if page_break { 0.0 } else { row.rect.height() };
+    for (i, row) in g.rows.iter_mut().enumerate() {
+        let p_info = paragraphs.get(para);
+        let align = p_info.map_or(f.alignment, |p| p.align);
+        let page_break = p_info.is_some_and(|p| p.page_break);
+        let res_opt = p_info.and_then(|p| p.resource.as_ref());
+
+        let h = if page_break {
+            0.0
+        } else if let Some((_, file_name)) = res_opt {
+            if !emitted_para_res[para] {
+                measure_resource_height(ui, file_name, res_dir, m)
+            } else {
+                0.0
+            }
+        } else {
+            row.rect.height()
+        };
+
         if !page_break && used > 0.0 && used + h > m.text_h + 0.5 {
             page += 1;
             used = 0.0;
         }
 
+        if let Some((alt, file_name)) = res_opt {
+            if !emitted_para_res[para] {
+                emitted_para_res[para] = true;
+                placements.push(ResourcePlacement {
+                    page,
+                    y_in_page: used,
+                    height: h,
+                    align,
+                    file_name: file_name.clone(),
+                    alt: alt.clone(),
+                });
+            }
+        }
+
         let last_of_paragraph = row.ends_with_newline || i + 1 == count;
-        // Ancho visible: sin los espacios del final.
         let right = row
             .glyphs
             .iter()
@@ -278,7 +352,6 @@ pub fn layout(
         }
     }
 
-    // Alineación vertical: se reparte el espacio libre de cada hoja.
     if f.valign != VAlign::Top {
         for (row, &p) in g.rows.iter_mut().zip(&row_page) {
             let free = (m.text_h - page_used[p]).max(0.0);
@@ -288,10 +361,14 @@ pub fn layout(
                 VAlign::Top => 0.0,
             };
             shift_row(row, 0.0, dy);
+            for pl in &mut placements {
+                if pl.page == p {
+                    pl.y_in_page += dy;
+                }
+            }
         }
     }
 
-    // Si un salto de página es lo último, la fila vacía final ya abrió la hoja nueva.
     let pages = page + 1;
     let height = page as f32 * stride + m.text_h;
     g.rect = Rect::from_min_max(pos2(0.0, 0.0), pos2(m.text_w, height));
@@ -300,5 +377,86 @@ pub fn layout(
         .iter()
         .fold(Rect::NOTHING, |r, row| r.union(row.visuals.mesh_bounds));
 
-    (galley, pages)
+    (galley, pages, placements)
+}
+
+/// Dibuja las imágenes de recursos colocadas en las páginas, centradas en XY dentro de su bloque.
+pub fn paint_resource_images(
+    ui: &Ui,
+    text_origin: Pos2,
+    m: Metrics,
+    placements: &[ResourcePlacement],
+    res_dir: &Path,
+) {
+    if placements.is_empty() {
+        return;
+    }
+    let ctx = ui.ctx();
+    let painter = ui.painter();
+    let stride = m.page_h + PAGE_GAP;
+    let mut textures: HashMap<String, egui::TextureHandle> = HashMap::new();
+
+    for pl in placements {
+        if !textures.contains_key(&pl.file_name) {
+            let full_path = res_dir.join(&pl.file_name);
+            let tex_key = format!("page_res_tex_{}", full_path.display());
+            let cached: Option<egui::TextureHandle> = ctx.data(|d| d.get_temp(Id::new(&tex_key)));
+            if let Some(handle) = cached {
+                textures.insert(pl.file_name.clone(), handle);
+            } else if let Ok(dyn_img) = image::open(&full_path) {
+                let rgba = dyn_img.to_rgba8();
+                let (w, h) = rgba.dimensions();
+                let color_img =
+                    egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &rgba);
+                let handle = ctx.load_texture(
+                    format!("page_res_{}", pl.file_name),
+                    color_img,
+                    egui::TextureOptions::LINEAR,
+                );
+                ctx.data_mut(|d| d.insert_temp(Id::new(&tex_key), handle.clone()));
+                textures.insert(pl.file_name.clone(), handle);
+            }
+        }
+
+        let slot_top = text_origin.y + pl.page as f32 * stride + pl.y_in_page;
+        let slot_h = pl.height.max(24.0);
+
+        if let Some(handle) = textures.get(&pl.file_name) {
+            let orig = handle.size_vec2();
+            let aspect = if orig.x > 0.0 { orig.y / orig.x } else { 1.0 };
+            let max_h = (slot_h - 6.0).max(16.0);
+            let max_w = m.text_w.max(24.0);
+            let mut draw_h = max_h;
+            let mut draw_w = draw_h / aspect.max(0.01);
+            if draw_w > max_w {
+                draw_w = max_w;
+                draw_h = draw_w * aspect;
+            }
+            // Centrado horizontal en el ancho útil de la hoja y centrado vertical en el bloque.
+            let x = text_origin.x + (m.text_w - draw_w) * 0.5;
+            let y = slot_top + (slot_h - draw_h) * 0.5;
+            let rect = Rect::from_min_size(pos2(x, y), vec2(draw_w, draw_h));
+            painter.image(
+                handle.id(),
+                rect,
+                Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
+                Color32::WHITE,
+            );
+        } else {
+            let rect = Rect::from_min_size(pos2(text_origin.x, slot_top), vec2(m.text_w, slot_h));
+            painter.rect_stroke(
+                rect,
+                4.0,
+                Stroke::new(1.0, Color32::GRAY),
+                egui::StrokeKind::Inside,
+            );
+            painter.text(
+                rect.center(),
+                egui::Align2::CENTER_CENTER,
+                format!("[{} ({})]", pl.alt, pl.file_name),
+                FontId::proportional(11.0),
+                Color32::GRAY,
+            );
+        }
+    }
 }

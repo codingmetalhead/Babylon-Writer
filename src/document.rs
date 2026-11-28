@@ -3,7 +3,7 @@ use crate::{
         ensure_novel_extension, is_novel_path, read_novel_file, write_novel_file,
         NovelProjectData, NOVEL_FORMAT_VERSION,
     },
-    settings::{Alignment, ChapterItem, OpenTab, PageFormat, WorkbenchSection},
+    settings::{Alignment, ChapterItem, OpenTab, PageFormat, ResourceItem, WorkbenchSection},
 };
 use std::{
     env, fs, io,
@@ -157,6 +157,19 @@ pub fn split_marker(line: &str) -> (Option<Alignment>, &str) {
     (None, line)
 }
 
+/// Si una línea es una inserción de recurso `![titulo](resources/archivo)`, devuelve `(titulo, archivo)`.
+pub fn parse_resource_line(line: &str) -> Option<(&str, &str)> {
+    let trimmed = split_marker(line).1.trim();
+    let rest = trimmed.strip_prefix("![")?;
+    let (alt, after_bracket) = rest.split_once("](")?;
+    let target = after_bracket.strip_suffix(')')?;
+    let file = target.strip_prefix("resources/")?;
+    if file.is_empty() || file.contains('/') || file.contains('\\') {
+        return None;
+    }
+    Some((alt, file))
+}
+
 /// Quita las marcas de estilo de una línea.
 fn strip_inline(s: &str) -> String {
     inline_spans(s)
@@ -171,11 +184,11 @@ pub fn plain_line(line: &str) -> String {
     strip_inline(split_marker(line).1)
 }
 
-/// Texto sin marcas de alineación, de estilo ni saltos de página.
+/// Texto sin marcas de alineación, de estilo, saltos de página ni líneas de recurso.
 fn clean_text(text: &str) -> String {
     text.split('\n')
         .map(|l| split_marker(l).1)
-        .filter(|l| l.trim() != PAGE_BREAK)
+        .filter(|l| l.trim() != PAGE_BREAK && parse_resource_line(l).is_none())
         .map(strip_inline)
         .collect::<Vec<_>>()
         .join("\n")
@@ -185,6 +198,61 @@ fn format_path(path: &Path) -> PathBuf {
     let mut s = path.as_os_str().to_owned();
     s.push(".formato.json");
     PathBuf::from(s)
+}
+
+/// Devuelve `<Nombre>.resources` junto al archivo del proyecto.
+pub fn resources_dir_for_project_path(project_path: Option<&Path>, project_name: &str) -> PathBuf {
+    if let Some(p) = project_path {
+        let stem = p
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .filter(|s| !s.is_empty())
+            .unwrap_or("proyecto");
+        let parent = p.parent().unwrap_or_else(|| Path::new("."));
+        return parent.join(format!("{stem}.resources"));
+    }
+
+    let clean_name = project_name.trim();
+    let base = if clean_name.is_empty() {
+        "Sin título"
+    } else {
+        clean_name
+    };
+    let exe_dir = env::current_exe()
+        .ok()
+        .and_then(|e| e.parent().map(Path::to_path_buf))
+        .unwrap_or_else(|| PathBuf::from("."));
+    exe_dir.join(format!("{base}.resources"))
+}
+
+/// Copia un archivo externo a `<Nombre>.resources\<archivo>` evitando colisiones de nombre.
+pub fn copy_resource_to_dir(source: &Path, resources_dir: &Path) -> io::Result<String> {
+    fs::create_dir_all(resources_dir)?;
+    let orig_name = source
+        .file_name()
+        .and_then(|n| n.to_str())
+        .filter(|n| !n.is_empty())
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "Nombre de archivo inválido"))?;
+
+    let mut candidate = PathBuf::from(orig_name);
+    let mut counter = 1usize;
+    while resources_dir.join(&candidate).exists() {
+        let stem = source
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("recurso");
+        let ext = source.extension().and_then(|e| e.to_str()).unwrap_or("");
+        candidate = if ext.is_empty() {
+            PathBuf::from(format!("{stem}_{counter}"))
+        } else {
+            PathBuf::from(format!("{stem}_{counter}.{ext}"))
+        };
+        counter += 1;
+    }
+
+    let dest = resources_dir.join(&candidate);
+    fs::copy(source, &dest)?;
+    Ok(candidate.to_string_lossy().into_owned())
 }
 
 /// Conteos que se muestran en la barra de estado.
@@ -214,6 +282,24 @@ impl Document {
             dirty: false,
             status: String::from("Listo"),
         }
+    }
+
+    pub fn resources_dir(&self) -> PathBuf {
+        resources_dir_for_project_path(self.path.as_deref(), &self.title())
+    }
+
+    pub fn import_resource_file(&mut self, source: &Path) -> io::Result<ResourceItem> {
+        let res_dir = self.resources_dir();
+        let file_name = copy_resource_to_dir(source, &res_dir)?;
+        let title = source
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or(&file_name)
+            .to_owned();
+        let is_image = ResourceItem::is_supported_image_path(source);
+        self.dirty = true;
+        self.status = format!("Recurso añadido: {file_name}");
+        Ok(ResourceItem::new(title, file_name, is_image))
     }
 
     pub fn stats(&self) -> Stats {
@@ -265,6 +351,15 @@ impl Document {
                 == rfd::MessageDialogResult::Yes
     }
 
+    pub fn confirm_delete(&self, label: &str) -> bool {
+        rfd::MessageDialog::new()
+            .set_title("Eliminar elemento")
+            .set_description(format!("¿Eliminar \"{label}\"? Esta acción no se puede deshacer."))
+            .set_buttons(rfd::MessageButtons::YesNo)
+            .show()
+            == rfd::MessageDialogResult::Yes
+    }
+
     pub fn new_doc(&mut self) {
         if !self.confirm_discard() {
             return;
@@ -306,6 +401,7 @@ impl Document {
                 chapters: vec![ChapterItem::new(1, title, self.text.clone())],
                 characters: Vec::new(),
                 worldbuilding: Vec::new(),
+                resources: Vec::new(),
                 open_tabs: vec![OpenTab {
                     section: WorkbenchSection::Story,
                     index: 0,
@@ -359,6 +455,24 @@ impl Document {
         data.project_name = self.title();
         self.format.sanitize();
         data.format = self.format.clone();
+
+        let target_res_dir = resources_dir_for_project_path(Some(&path), &data.project_name);
+        if let Some(old_path) = &self.path {
+            let old_res_dir = resources_dir_for_project_path(Some(old_path), &data.project_name);
+            if old_res_dir != target_res_dir && old_res_dir.exists() {
+                let _ = fs::create_dir_all(&target_res_dir);
+                if let Ok(entries) = fs::read_dir(&old_res_dir) {
+                    for entry in entries.flatten() {
+                        let p = entry.path();
+                        if p.is_file() {
+                            if let Some(name) = p.file_name() {
+                                let _ = fs::copy(&p, target_res_dir.join(name));
+                            }
+                        }
+                    }
+                }
+            }
+        }
 
         match write_novel_file(&path, data) {
             Ok(()) => {

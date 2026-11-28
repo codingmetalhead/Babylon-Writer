@@ -1,4 +1,6 @@
-use crate::settings::{ChapterItem, OpenTab, PageFormat, WorkbenchEntry, WorkbenchSection};
+use crate::settings::{
+    ChapterItem, OpenTab, PageFormat, ResourceItem, WorkbenchEntry, WorkbenchSection,
+};
 use serde::{Deserialize, Serialize};
 use std::{
     fs,
@@ -18,6 +20,8 @@ pub struct NovelProjectData {
     pub chapters: Vec<ChapterItem>,
     pub characters: Vec<WorkbenchEntry>,
     pub worldbuilding: Vec<WorkbenchEntry>,
+    #[serde(default)]
+    pub resources: Vec<ResourceItem>,
     pub open_tabs: Vec<OpenTab>,
     pub active_section: Option<WorkbenchSection>,
     pub active_index: Option<usize>,

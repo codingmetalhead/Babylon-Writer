@@ -3,15 +3,14 @@ use super::{
     Insert,
 };
 use crate::{
-    document::{split_marker, Document, Inline, PAGE_BREAK},
+    document::{parse_resource_line, split_marker, Document, Inline, PAGE_BREAK},
     settings::{Alignment, ViewSettings, WorkbenchSection, PX_PER_MM},
     theme::color,
 };
 use eframe::egui::{
     self,
     text::{CCursor, CCursorRange},
-    Color32, Context, Id, Margin, Painter, Rect, Sense, Stroke, StrokeKind, TextEdit,
-    UiBuilder,
+    Color32, Context, Id, Margin, Painter, Rect, Sense, Stroke, StrokeKind, TextEdit, UiBuilder,
 };
 use std::collections::HashMap;
 
@@ -169,6 +168,90 @@ fn byte_at(text: &str, char_index: usize) -> usize {
         .map_or(text.len(), |(b, _)| b)
 }
 
+/// Inserta un recurso en la posición seleccionada, dejando líneas libres antes y después
+/// para seguir escribiendo o insertando más recursos con Enter.
+fn insert_resource_at_selection(ctx: &Context, doc: &mut Document, snippet: &str, pane: usize) {
+    let (start, end) = selection(ctx, &doc.text, pane);
+    let (a, b) = (byte_at(&doc.text, start), byte_at(&doc.text, end));
+
+    let before_nl = a == 0 || doc.text[..a].ends_with('\n');
+    let after_nl = b == doc.text.len() || doc.text[b..].starts_with('\n');
+
+    let prefix = if before_nl { "" } else { "\n" };
+    let suffix = if after_nl { "\n" } else { "" };
+    let full = format!("{prefix}{snippet}{suffix}");
+    let new_cursor = start + full.chars().count();
+
+    doc.text.replace_range(a..b, &full);
+    doc.dirty = true;
+    set_selection(ctx, new_cursor, new_cursor, pane);
+}
+
+/// Si el cursor está sobre una línea de recurso y se pulsa Backspace o Delete,
+/// elimina la línea completa del recurso sin mostrar su ruta.
+fn handle_resource_line_deletion(ctx: &Context, doc: &mut Document, pane: usize) -> bool {
+    let backspace = ctx.input(|i| i.key_pressed(egui::Key::Backspace));
+    let delete = ctx.input(|i| i.key_pressed(egui::Key::Delete));
+    if !backspace && !delete {
+        return false;
+    }
+
+    let (start, end) = selection(ctx, &doc.text, pane);
+    let (a, b) = (byte_at(&doc.text, start), byte_at(&doc.text, end));
+
+    let mut line_start = doc.text[..a].rfind('\n').map_or(0, |idx| idx + 1);
+    let mut line_end = doc.text[b..]
+        .find('\n')
+        .map_or(doc.text.len(), |idx| b + idx);
+
+    // Si el cursor está justo al comienzo de una línea vacía/siguiente tras Backspace,
+    // revisar la línea anterior si es una línea de recurso.
+    if backspace && a == b && a == line_start && line_start > 0 {
+        let prev_end = line_start - 1;
+        let prev_start = doc.text[..prev_end].rfind('\n').map_or(0, |idx| idx + 1);
+        if parse_resource_line(&doc.text[prev_start..prev_end]).is_some() {
+            line_start = prev_start;
+            line_end = prev_end;
+        }
+    }
+
+    if parse_resource_line(&doc.text[line_start..line_end]).is_none() {
+        return false;
+    }
+
+    let remove_start = if line_start > 0 {
+        line_start - 1
+    } else {
+        line_start
+    };
+    let remove_end = if line_end < doc.text.len() && doc.text[line_end..].starts_with('\n') {
+        if line_start == 0 {
+            line_end + 1
+        } else {
+            line_end
+        }
+    } else {
+        line_end
+    };
+
+    let new_cursor = doc.text[..remove_start].chars().count();
+    doc.text.replace_range(remove_start..remove_end, "");
+    doc.dirty = true;
+    ctx.input_mut(|i| {
+        i.events.retain(|ev| {
+            !matches!(
+                ev,
+                egui::Event::Key {
+                    key: egui::Key::Backspace | egui::Key::Delete,
+                    ..
+                }
+            )
+        });
+    });
+    set_selection(ctx, new_cursor, new_cursor, pane);
+    true
+}
+
 /// Inserta un símbolo en el cursor. Las comillas envuelven la selección.
 pub fn insert(ctx: &Context, doc: &mut Document, what: Insert, pane: usize) {
     let (start, end) = selection(ctx, &doc.text, pane);
@@ -187,7 +270,6 @@ pub fn insert(ctx: &Context, doc: &mut Document, what: Insert, pane: usize) {
         let n = s.chars().count();
         (s, n)
     };
-    // (texto nuevo, posición del cursor dentro de él)
     let (new, cursor) = match what {
         Insert::Dash => plain("—".into()),
         Insert::Ellipsis => plain("…".into()),
@@ -219,7 +301,6 @@ pub fn toggle_style(ctx: &Context, doc: &mut Document, style: Inline, pane: usiz
     }
 
     let selected = doc.text[a..b].to_owned();
-    // Selección rodeada por las marcas: se quitan.
     if !selected.contains('\n') && doc.text[..a].ends_with(tok) && doc.text[b..].starts_with(tok) {
         doc.text.replace_range(b..b + tok.len(), "");
         doc.text.replace_range(a - tok.len()..a, "");
@@ -283,7 +364,6 @@ pub fn align_paragraphs(ctx: &Context, doc: &mut Document, align: Alignment, pan
         lines[i] = format!("{marker}{body}");
     }
 
-    // El cursor queda al final del último párrafo cambiado.
     let last = touched.last().copied().unwrap_or(0);
     let cursor = lines[..=last]
         .iter()
@@ -330,7 +410,6 @@ fn draw_page_chrome(
     let band_font = f.font_id(&view.font_names, band_size);
     let title = doc.title();
 
-    // Letra capital grande al inicio de la historia si está activada.
     if view.drop_cap && page == 0 {
         if let Some(ch) = first_letter_char(&doc.text) {
             let cap_size = (f.font_size * 2.8 * view.zoom).clamp(24.0, 140.0);
@@ -346,7 +425,6 @@ fn draw_page_chrome(
         }
     }
 
-    // 4. Pie de página (solo en secciones con pie habilitado, como story)
     if show_footer {
         let footer_text = f
             .footer
@@ -416,6 +494,59 @@ fn draw_editable_band(
     }
 }
 
+fn selected_resource_markdown(view: &ViewSettings) -> Option<String> {
+    let idx = view.selected_resource?;
+    view.resources.get(idx).map(|r| r.markdown_link())
+}
+
+fn draw_page_context_menu(
+    ui: &mut egui::Ui,
+    ctx: &Context,
+    doc: &mut Document,
+    pane: usize,
+    resource_md: Option<&str>,
+) {
+    let (start, end) = selection(ctx, &doc.text, pane);
+    let has_sel = start != end;
+
+    if ui.button("Copiar").clicked() {
+        if has_sel {
+            let (a, b) = (byte_at(&doc.text, start), byte_at(&doc.text, end));
+            ctx.copy_text(doc.text[a..b].to_owned());
+        }
+        ui.close_menu();
+    }
+
+    if ui.button("Pegar").clicked() {
+        if let Some(clip) = ctx.input(|i| {
+            i.events.iter().find_map(|ev| match ev {
+                egui::Event::Paste(s) => Some(s.clone()),
+                _ => None,
+            })
+        }) {
+            let (a, b) = (byte_at(&doc.text, start), byte_at(&doc.text, end));
+            let added = clip.chars().count();
+            doc.text.replace_range(a..b, &clip);
+            doc.dirty = true;
+            set_selection(ctx, start + added, start + added, pane);
+        } else {
+            ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaste);
+        }
+        ui.close_menu();
+    }
+
+    ui.separator();
+
+    let can_insert_res = resource_md.is_some();
+    let insert_btn = ui.add_enabled(can_insert_res, egui::Button::new("Insertar recurso"));
+    if insert_btn.clicked() {
+        if let Some(md) = resource_md {
+            insert_resource_at_selection(ctx, doc, md, pane);
+        }
+        ui.close_menu();
+    }
+}
+
 /// Dibuja las hojas del documento dentro de un `Ui` (un panel de la vista
 /// dividida). Devuelve el número de páginas.
 pub fn show_in(
@@ -428,6 +559,8 @@ pub fn show_in(
     let ctx = ui.ctx().clone();
     let show_subtitle = view.shows_subtitle();
     let show_footer = view.shows_footer();
+    let res_dir = doc.resources_dir();
+    let resource_md = selected_resource_markdown(view);
 
     let chapters_id = Id::new(("chapters_meta_store", pane));
     let mut chapters_store = ctx
@@ -438,201 +571,222 @@ pub fn show_in(
     ui.painter().rect_filled(ui.max_rect(), 0.0, workspace_bg);
     ui.set_clip_rect(ui.clip_rect().intersect(ui.max_rect()));
 
-    {
-            // Ctrl + rueda del ratón: zoom manual (desactiva el ajuste automático).
-            if ui.ui_contains_pointer() {
-                let delta = ui.input(|i| i.zoom_delta());
-                if (delta - 1.0).abs() > f32::EPSILON {
-                    view.zoom = (view.zoom * delta).clamp(0.2, 3.0);
-                    view.fit = false;
-                }
-            }
+    if ui.ui_contains_pointer() {
+        let delta = ui.input(|i| i.zoom_delta());
+        if (delta - 1.0).abs() > f32::EPSILON {
+            view.zoom = (view.zoom * delta).clamp(0.2, 3.0);
+            view.fit = false;
+        }
+    }
 
-            // Ajuste automático: ocupa casi todo el alto visible dejando margen arriba y abajo,
-            // y respeta también un margen horizontal para no pegar la hoja a los lados.
-            if view.fit {
-                let natural_h = (doc.format.height * PX_PER_MM).max(1.0);
-                let natural_w = (doc.format.width * PX_PER_MM).max(1.0);
-                let avail_h = (ui.available_height() - VERTICAL_BREATHING_MARGIN).max(80.0);
-                let avail_w = (ui.available_width() - HORIZONTAL_BREATHING_MARGIN).max(80.0);
-                let zoom_h = avail_h / natural_h;
-                let zoom_w = avail_w / natural_w;
-                view.zoom = zoom_h.min(zoom_w).clamp(0.2, 3.0);
-            }
+    if view.fit {
+        let natural_h = (doc.format.height * PX_PER_MM).max(1.0);
+        let natural_w = (doc.format.width * PX_PER_MM).max(1.0);
+        let avail_h = (ui.available_height() - VERTICAL_BREATHING_MARGIN).max(80.0);
+        let avail_w = (ui.available_width() - HORIZONTAL_BREATHING_MARGIN).max(80.0);
+        let zoom_h = avail_h / natural_h;
+        let zoom_w = avail_w / natural_w;
+        view.zoom = zoom_h.min(zoom_w).clamp(0.2, 3.0);
+    }
 
-            egui::ScrollArea::both()
-                .id_salt(("editor_scroll", pane))
-                .auto_shrink(false)
-                .show(ui, |ui| {
-                let format = view.effective_format(&doc.format);
-                let m = Metrics::new(&format, view.zoom);
-                let (_, ink) = view.paper.colors();
-                let size = format.font_size * view.zoom;
-                let font = format.font_id(&view.font_names, size);
-                let bold = format.bold_font_id(&view.font_names, size);
-                let title_font = format.bold_font_id(
-                    &view.font_names,
-                    (format.title_font_size * view.zoom).max(10.0),
-                );
-                let subtitle_font = format.font_id(
-                    &view.font_names,
-                    (format.subtitle_font_size * view.zoom).max(9.0),
-                );
+    egui::ScrollArea::both()
+        .id_salt(("editor_scroll", pane))
+        .auto_shrink(false)
+        .show(ui, |ui| {
+            let format = view.effective_format(&doc.format);
+            let m = Metrics::new(&format, view.zoom);
+            let (_, ink) = view.paper.colors();
+            let size = format.font_size * view.zoom;
+            let font = format.font_id(&view.font_names, size);
+            let bold = format.bold_font_id(&view.font_names, size);
+            let title_font = format.bold_font_id(
+                &view.font_names,
+                (format.title_font_size * view.zoom).max(10.0),
+            );
+            let subtitle_font = format.font_id(
+                &view.font_names,
+                (format.subtitle_font_size * view.zoom).max(9.0),
+            );
 
-                let (_, count) =
-                    layout::layout(ui, &doc.text, &format, m, font.clone(), bold.clone(), ink);
-                pages = count;
+            let _ = handle_resource_line_deletion(&ctx, doc, pane);
 
-                let chapter_map = chapter_indices_by_page(&doc.text, count);
-                let show_default_first = chapter_map.is_empty() && doc.format.header_on_first;
+            let (galley, count, resource_placements) = layout::layout(
+                ui,
+                &doc.text,
+                &format,
+                m,
+                font.clone(),
+                bold.clone(),
+                ink,
+                Some(&res_dir),
+            );
+            let _ = &galley;
+            pages = count;
 
-                let area_size = egui::vec2(
-                    ui.available_width().max(m.page_w + 2.0 * PAGE_GAP),
-                    count as f32 * (m.page_h + PAGE_GAP) + PAGE_GAP,
-                );
-                let (area, background) = ui.allocate_exact_size(area_size, Sense::click());
-                ui.painter().rect_filled(area, 0.0, workspace_bg);
-                let x = area.center().x - m.page_w / 2.0;
+            let chapter_map = chapter_indices_by_page(&doc.text, count);
+            let show_default_first = chapter_map.is_empty() && doc.format.header_on_first;
 
-                for page in 0..count {
-                    let y = area.top() + PAGE_GAP + page as f32 * (m.page_h + PAGE_GAP);
-                    let rect =
-                        Rect::from_min_size(egui::pos2(x, y), egui::vec2(m.page_w, m.page_h));
-                    let has_chapter_header =
-                        chapter_map.contains_key(&page) || (page == 0 && show_default_first);
-                    let zones =
-                        compute_zones(rect, m, has_chapter_header, show_subtitle, show_footer);
+            let area_size = egui::vec2(
+                ui.available_width().max(m.page_w + 2.0 * PAGE_GAP),
+                count as f32 * (m.page_h + PAGE_GAP) + PAGE_GAP,
+            );
+            let (area, background) = ui.allocate_exact_size(area_size, Sense::click());
+            ui.painter().rect_filled(area, 0.0, workspace_bg);
+            let x = area.center().x - m.page_w / 2.0;
+            let text_origin = egui::pos2(x + m.left, area.top() + PAGE_GAP + m.top);
 
-                    if ui.is_rect_visible(rect) {
-                        draw_page_chrome(
-                            ui.painter(),
-                            rect,
-                            &zones,
-                            page,
-                            count,
-                            doc,
-                            view,
-                            has_chapter_header,
-                            show_subtitle,
-                            show_footer,
-                        );
+            background.context_menu(|ui| {
+                draw_page_context_menu(ui, &ctx, doc, pane, resource_md.as_deref());
+            });
 
-                        if has_chapter_header {
-                            let dirty = &mut doc.dirty;
-                            let title_hint = if page == 0 {
-                                match view.active_section {
-                                    Some(WorkbenchSection::Characters) => "Nombre del personaje…",
-                                    Some(WorkbenchSection::Worldbuilding) => {
-                                        "Nombre de la entrada…"
-                                    }
-                                    _ => "Título…",
+            for page in 0..count {
+                let y = area.top() + PAGE_GAP + page as f32 * (m.page_h + PAGE_GAP);
+                let rect = Rect::from_min_size(egui::pos2(x, y), egui::vec2(m.page_w, m.page_h));
+                let has_chapter_header =
+                    chapter_map.contains_key(&page) || (page == 0 && show_default_first);
+                let zones =
+                    compute_zones(rect, m, has_chapter_header, show_subtitle, show_footer);
+
+                if ui.is_rect_visible(rect) {
+                    draw_page_chrome(
+                        ui.painter(),
+                        rect,
+                        &zones,
+                        page,
+                        count,
+                        doc,
+                        view,
+                        has_chapter_header,
+                        show_subtitle,
+                        show_footer,
+                    );
+
+                    if has_chapter_header {
+                        let dirty = &mut doc.dirty;
+                        let title_hint = if page == 0 {
+                            match view.active_section {
+                                Some(WorkbenchSection::Characters) => "Nombre del personaje…",
+                                Some(WorkbenchSection::Worldbuilding) => {
+                                    "Nombre de la entrada…"
                                 }
-                            } else {
-                                ""
-                            };
-                            let sub_hint = if page == 0 {
-                                "Descripción o subtítulo…"
-                            } else {
-                                ""
-                            };
+                                _ => "Título…",
+                            }
+                        } else {
+                            ""
+                        };
+                        let sub_hint = if page == 0 {
+                            "Descripción o subtítulo…"
+                        } else {
+                            ""
+                        };
 
-                            if let Some(&chap_idx) = chapter_map.get(&page) {
-                                let entry = chapters_store.entry(chap_idx).or_default();
+                        if let Some(&chap_idx) = chapter_map.get(&page) {
+                            let entry = chapters_store.entry(chap_idx).or_default();
 
-                                // 1. Parte más alta: título editable
+                            draw_editable_band(
+                                ui,
+                                zones.title_rect,
+                                Id::new(("zone_title", pane, chap_idx)),
+                                &mut entry.title,
+                                doc.format.header_align,
+                                title_font.clone(),
+                                ink.gamma_multiply(0.85),
+                                title_hint,
+                                dirty,
+                            );
+
+                            if show_subtitle {
                                 draw_editable_band(
                                     ui,
-                                    zones.title_rect,
-                                    Id::new(("zone_title", pane, chap_idx)),
-                                    &mut entry.title,
-                                    doc.format.header_align,
-                                    title_font.clone(),
-                                    ink.gamma_multiply(0.85),
-                                    title_hint,
+                                    zones.subtitle_rect,
+                                    Id::new(("zone_subtitle", pane, chap_idx)),
+                                    &mut entry.subtitle,
+                                    doc.format.subtitle_align,
+                                    subtitle_font.clone(),
+                                    ink.gamma_multiply(0.68),
+                                    sub_hint,
                                     dirty,
                                 );
+                            }
+                        } else {
+                            draw_editable_band(
+                                ui,
+                                zones.title_rect,
+                                Id::new(("zone_title", pane, page)),
+                                &mut doc.format.header,
+                                doc.format.header_align,
+                                title_font.clone(),
+                                ink.gamma_multiply(0.85),
+                                title_hint,
+                                dirty,
+                            );
 
-                                // 2. Debajo del título: desc / subtítulo editable (solo en story)
-                                if show_subtitle {
-                                    draw_editable_band(
-                                        ui,
-                                        zones.subtitle_rect,
-                                        Id::new(("zone_subtitle", pane, chap_idx)),
-                                        &mut entry.subtitle,
-                                        doc.format.subtitle_align,
-                                        subtitle_font.clone(),
-                                        ink.gamma_multiply(0.68),
-                                        sub_hint,
-                                        dirty,
-                                    );
-                                }
-                            } else {
-                                // Página 0 cuando aún no hay marcadores `# ` en el texto
+                            if show_subtitle {
                                 draw_editable_band(
                                     ui,
-                                    zones.title_rect,
-                                    Id::new(("zone_title", pane, page)),
-                                    &mut doc.format.header,
-                                    doc.format.header_align,
-                                    title_font.clone(),
-                                    ink.gamma_multiply(0.85),
-                                    title_hint,
+                                    zones.subtitle_rect,
+                                    Id::new(("zone_subtitle", pane, page)),
+                                    &mut doc.format.subtitle,
+                                    doc.format.subtitle_align,
+                                    subtitle_font.clone(),
+                                    ink.gamma_multiply(0.68),
+                                    sub_hint,
                                     dirty,
                                 );
-
-                                if show_subtitle {
-                                    draw_editable_band(
-                                        ui,
-                                        zones.subtitle_rect,
-                                        Id::new(("zone_subtitle", pane, page)),
-                                        &mut doc.format.subtitle,
-                                        doc.format.subtitle_align,
-                                        subtitle_font.clone(),
-                                        ink.gamma_multiply(0.68),
-                                        sub_hint,
-                                        dirty,
-                                    );
-                                }
                             }
                         }
                     }
                 }
+            }
 
-                // 3. Canvas principal donde va el texto del documento.
-                let pad = PAD as f32;
-                let height = (count - 1) as f32 * (m.page_h + PAGE_GAP) + m.text_h;
-                let text_rect = Rect::from_min_size(
-                    egui::pos2(x + m.left - pad, area.top() + PAGE_GAP + m.top - pad),
-                    egui::vec2(m.text_w + 4.0 * pad, height + 2.0 * pad),
-                );
-                let mut layouter = |ui: &egui::Ui, text: &str, _wrap: f32| {
-                    layout::layout(ui, text, &format, m, font.clone(), bold.clone(), ink).0
-                };
-                let response = ui
-                    .allocate_new_ui(UiBuilder::new().max_rect(text_rect), |ui| {
-                        // El cursor usa el color de la tinta para verse en cualquier papel.
-                        ui.visuals_mut().text_cursor.stroke = Stroke::new(2.0_f32, ink);
-                        ui.add(
-                            TextEdit::multiline(&mut doc.text)
-                                .id(editor_id(pane))
-                                .frame(false)
-                                .margin(Margin::symmetric(PAD, PAD))
-                                .desired_width(m.text_w + 2.0 * pad)
-                                .lock_focus(true) // Tab inserta sangría manual
-                                .layouter(&mut layouter),
-                        )
-                    })
-                    .inner;
+            // 3. Canvas principal donde va el texto del documento.
+            let pad = PAD as f32;
+            let height = (count - 1) as f32 * (m.page_h + PAGE_GAP) + m.text_h;
+            let text_rect = Rect::from_min_size(
+                egui::pos2(x + m.left - pad, area.top() + PAGE_GAP + m.top - pad),
+                egui::vec2(m.text_w + 4.0 * pad, height + 2.0 * pad),
+            );
+            let mut layouter = |ui: &egui::Ui, text: &str, _wrap: f32| {
+                layout::layout(
+                    ui,
+                    text,
+                    &format,
+                    m,
+                    font.clone(),
+                    bold.clone(),
+                    ink,
+                    Some(&res_dir),
+                )
+                .0
+            };
+            let response = ui
+                .allocate_new_ui(UiBuilder::new().max_rect(text_rect), |ui| {
+                    ui.visuals_mut().text_cursor.stroke = Stroke::new(2.0_f32, ink);
+                    let te_resp = ui.add(
+                        TextEdit::multiline(&mut doc.text)
+                            .id(editor_id(pane))
+                            .frame(false)
+                            .margin(Margin::symmetric(PAD, PAD))
+                            .desired_width(m.text_w + 2.0 * pad)
+                            .lock_focus(true)
+                            .layouter(&mut layouter),
+                    );
+                    te_resp.context_menu(|ui| {
+                        draw_page_context_menu(ui, &ctx, doc, pane, resource_md.as_deref());
+                    });
+                    te_resp
+                })
+                .inner;
 
-                if response.changed() {
-                    doc.dirty = true;
-                }
-                // Clic en un hueco vacío fuera de las zonas: devolver el foco al texto.
-                if background.clicked() {
-                    response.request_focus();
-                }
-            });
-    }
+            layout::paint_resource_images(ui, text_origin, m, &resource_placements, &res_dir);
+
+            if response.changed() {
+                doc.dirty = true;
+            }
+            if background.clicked() {
+                response.request_focus();
+            }
+        });
 
     ctx.data_mut(|d| d.insert_temp(chapters_id, chapters_store));
     pages

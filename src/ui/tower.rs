@@ -128,8 +128,7 @@ fn project(p: Vec3, cam: &Camera, viewport: Rect) -> Option<Projected> {
     }
     let focal = (viewport.height() * 0.5) / (FOV_Y * 0.5).tan();
     let scale = focal / depth;
-    let center =
-        viewport.center() + Vec2::new(rel.dot(right) * scale, -rel.dot(up) * scale);
+    let center = viewport.center() + Vec2::new(rel.dot(right) * scale, -rel.dot(up) * scale);
     Some(Projected {
         center,
         depth,
@@ -153,6 +152,7 @@ fn section_x(section: WorkbenchSection) -> f32 {
         WorkbenchSection::Story => 0.0,
         WorkbenchSection::Characters => -COLUMN_SPACING,
         WorkbenchSection::Worldbuilding => COLUMN_SPACING,
+        WorkbenchSection::Resources => 0.0,
     }
 }
 
@@ -162,6 +162,7 @@ fn section_depth(section: WorkbenchSection) -> f32 {
         WorkbenchSection::Story => COLUMN_DEPTH,
         WorkbenchSection::Characters => 0.0,
         WorkbenchSection::Worldbuilding => COLUMN_DEPTH * 2.0,
+        WorkbenchSection::Resources => COLUMN_DEPTH * 3.0,
     }
 }
 
@@ -170,6 +171,7 @@ fn section_name(section: WorkbenchSection) -> &'static str {
         WorkbenchSection::Story => "Story",
         WorkbenchSection::Characters => "Characters",
         WorkbenchSection::Worldbuilding => "Worldbuilding",
+        WorkbenchSection::Resources => "Resources",
     }
 }
 
@@ -178,6 +180,7 @@ fn section_color(section: WorkbenchSection) -> Color32 {
         WorkbenchSection::Story => Color32::from_rgb(122, 101, 201),
         WorkbenchSection::Characters => Color32::from_rgb(68, 148, 157),
         WorkbenchSection::Worldbuilding => Color32::from_rgb(190, 142, 74),
+        WorkbenchSection::Resources => Color32::from_rgb(140, 130, 120),
     }
 }
 
@@ -192,6 +195,7 @@ fn add_strand<'a>(
         WorkbenchSection::Story => view.chapters.len(),
         WorkbenchSection::Characters => view.characters.len(),
         WorkbenchSection::Worldbuilding => view.worldbuilding.len(),
+        WorkbenchSection::Resources => 0,
     };
     for index in 0..count {
         let (title, text) = match section {
@@ -207,6 +211,7 @@ fn add_strand<'a>(
                 view.worldbuilding[index].display_name(),
                 view.worldbuilding[index].text.as_str(),
             ),
+            WorkbenchSection::Resources => unreachable!(),
         };
         papers.push(Paper {
             section,
@@ -331,15 +336,11 @@ fn draw_yarn(painter: &egui::Painter, a: Pos2, b: Pos2, width: f32) {
         })
         .collect();
 
-    // Sombra suave, cuerpo del hilo y brillo desplazado (hebra torcida).
     painter.add(Shape::line(
         points.clone(),
         Stroke::new(width + 1.8, YARN_SHADOW),
     ));
-    painter.add(Shape::line(
-        points.clone(),
-        Stroke::new(width, YARN),
-    ));
+    painter.add(Shape::line(points.clone(), Stroke::new(width, YARN)));
     let shine: Vec<Pos2> = points
         .iter()
         .map(|p| Pos2::new(p.x - width * 0.18, p.y - width * 0.28))
@@ -351,7 +352,6 @@ fn draw_yarn(painter: &egui::Painter, a: Pos2, b: Pos2, width: f32) {
 }
 
 fn draw_pin(painter: &egui::Painter, center: Pos2, radius: f32) {
-    // Sombra y base.
     painter.circle_filled(
         center + Vec2::new(0.7, 1.1),
         radius * 1.2,
@@ -359,7 +359,6 @@ fn draw_pin(painter: &egui::Painter, center: Pos2, radius: f32) {
     );
     painter.circle_filled(center, radius, PIN);
     painter.circle_stroke(center, radius, Stroke::new(1.0_f32, PIN_DARK));
-    // Brillo de la cabeza del pin.
     painter.circle_filled(
         center + Vec2::new(-radius * 0.32, -radius * 0.34),
         (radius * 0.34).max(0.6),
@@ -385,7 +384,6 @@ fn draw_paper(
     let f = fog(pr.depth);
     let accent = section_color(paper.section);
 
-    // Sombra suave para separar el papel del fondo blanco.
     if h > 8.0 {
         let shadow = rect.translate(Vec2::new(1.5, 2.5 + h * 0.012));
         let alpha = (28.0 * (1.0 - f)).clamp(0.0, 28.0) as u8;
@@ -401,7 +399,6 @@ fn draw_paper(
     painter.rect_filled(rect, 2.0, fill);
     painter.rect_stroke(rect, 2.0, Stroke::new(1.0_f32, border), StrokeKind::Inside);
 
-    // Lomo superior con el color de la sección.
     let band = Rect::from_min_size(rect.min, Vec2::new(w, (h * 0.045).max(1.5)));
     painter.rect_filled(band, 1.0, accent);
 
@@ -419,7 +416,6 @@ fn draw_paper(
             ink,
         );
 
-        // Contenido real de la hoja, recortado al papel.
         if h > 44.0 {
             let body_size = (h * 0.043).clamp(4.5, 15.0);
             let line_h = body_size * 1.55;
@@ -471,9 +467,7 @@ fn draw_paper(
 struct TowerState {
     cam: Camera,
     selected: Option<(WorkbenchSection, usize)>,
-    /// Dirección desde el papel seleccionado hacia la cámara.
     focus_dir: Vec3,
-    /// Multiplicador de distancia: la rueda mueve la cámara en Z.
     zoom: f32,
     initialized: bool,
 }
@@ -521,12 +515,12 @@ pub fn show(ctx: &Context, view: &ViewSettings) -> Option<(WorkbenchSection, usi
         .unwrap_or_default();
     let mut open_request = None;
 
-    // Si el papel seleccionado ya no existe (proyecto nuevo, sección reiniciada…).
     if let Some((section, index)) = state.selected {
         let count = match section {
             WorkbenchSection::Story => view.chapters.len(),
             WorkbenchSection::Characters => view.characters.len(),
             WorkbenchSection::Worldbuilding => view.worldbuilding.len(),
+            WorkbenchSection::Resources => 0,
         };
         if index >= count {
             state.selected = None;
@@ -540,7 +534,6 @@ pub fn show(ctx: &Context, view: &ViewSettings) -> Option<(WorkbenchSection, usi
             let painter = ui.painter_at(area);
             painter.rect_filled(area, 0.0, BG);
 
-            // Rueda: dolly en Z (acercar / alejar la cámara).
             let scroll = ui.input(|i| i.raw_scroll_delta.y);
             let pointer_over = ui
                 .input(|i| i.pointer.hover_pos())
@@ -556,7 +549,6 @@ pub fn show(ctx: &Context, view: &ViewSettings) -> Option<(WorkbenchSection, usi
 
             let desired = desired_camera(&papers, &state);
 
-            // Primera vez: entrar volando desde lejos.
             if !state.initialized {
                 state.cam = Camera {
                     pos: desired.pos.add(Vec3::new(0.0, 5.0, 24.0)),
@@ -565,7 +557,6 @@ pub fn show(ctx: &Context, view: &ViewSettings) -> Option<(WorkbenchSection, usi
                 state.initialized = true;
             }
 
-            // Viaje suave con suavizado exponencial (rápido al salir, lento al llegar).
             let dt = ui.input(|i| i.stable_dt).clamp(0.0, 0.1);
             let t = 1.0 - (-dt * 3.0).exp();
             state.cam.pos = state.cam.pos.lerp(desired.pos, t);
@@ -577,7 +568,6 @@ pub fn show(ctx: &Context, view: &ViewSettings) -> Option<(WorkbenchSection, usi
                 ctx.request_repaint();
             }
 
-            // Proyección y orden de dibujo (de lejos a cerca).
             let projected: Vec<Option<Projected>> = papers
                 .iter()
                 .map(|paper| project(paper.center, &state.cam, area))
@@ -591,7 +581,6 @@ pub fn show(ctx: &Context, view: &ViewSettings) -> Option<(WorkbenchSection, usi
                 db.partial_cmp(&da).unwrap_or(std::cmp::Ordering::Equal)
             });
 
-            // Papel bajo el cursor: se queda el más cercano (el último de la lista).
             let pointer = ui.input(|i| i.pointer.hover_pos());
             let mut hovered: Option<usize> = None;
             if let Some(pos) = pointer {
@@ -611,7 +600,6 @@ pub fn show(ctx: &Context, view: &ViewSettings) -> Option<(WorkbenchSection, usi
                     Some(i) => {
                         let paper = &papers[i];
                         state.selected = Some((paper.section, paper.index));
-                        // Se acerca desde la dirección en la que está la cámara ahora.
                         let mut dir = state.cam.pos.sub(paper.center);
                         if dir.len() < 1.0 {
                             dir = Vec3::new(0.0, 0.15, 1.0);
@@ -623,7 +611,6 @@ pub fn show(ctx: &Context, view: &ViewSettings) -> Option<(WorkbenchSection, usi
                 }
             }
 
-            // Doble clic: seleccionar y abrir directamente en el editor.
             if response.double_clicked() {
                 if let Some(i) = hovered {
                     open_request = Some((papers[i].section, papers[i].index));
@@ -634,7 +621,6 @@ pub fn show(ctx: &Context, view: &ViewSettings) -> Option<(WorkbenchSection, usi
                 ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
             }
 
-            // 1. Papeles (de lejos a cerca).
             for &i in &order {
                 let Some(pr) = projected[i] else { continue };
                 let paper = &papers[i];
@@ -642,7 +628,6 @@ pub fn show(ctx: &Context, view: &ViewSettings) -> Option<(WorkbenchSection, usi
                 draw_paper(&painter, area, paper, pr, selected, hovered == Some(i));
             }
 
-            // 2. La hebra de hilo: cose todos los papeles en orden, por delante.
             for i in 0..papers.len().saturating_sub(1) {
                 let (Some(pa), Some(pb)) = (projected[i], projected[i + 1]) else {
                     continue;
@@ -652,13 +637,11 @@ pub fn show(ctx: &Context, view: &ViewSettings) -> Option<(WorkbenchSection, usi
                 draw_yarn(&painter, pin_pos(pa), pin_pos(pb), width);
             }
 
-            // 3. Pines rojos encima de todo, para que el hilo parezca cosido.
             for &i in &order {
                 let Some(pr) = projected[i] else { continue };
                 draw_pin(&painter, pin_pos(pr), pin_radius(pr));
             }
 
-            // Título y ayuda, discretos sobre el blanco.
             painter.text(
                 Pos2::new(area.center().x, area.top() + 22.0),
                 Align2::CENTER_TOP,
@@ -697,7 +680,6 @@ pub fn show(ctx: &Context, view: &ViewSettings) -> Option<(WorkbenchSection, usi
                 );
             }
 
-            // Tarjeta del papel seleccionado.
             if let Some((section, index)) = state.selected {
                 let title = papers
                     .iter()

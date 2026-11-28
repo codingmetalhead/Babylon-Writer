@@ -1,7 +1,7 @@
 use crate::theme::Palette;
 use eframe::egui::{pos2, vec2, Color32, FontFamily, FontId, Pos2, Vec2};
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// Píxeles por milímetro a zoom 100 % (96 dpi).
 pub const PX_PER_MM: f32 = 96.0 / 25.4;
@@ -76,6 +76,49 @@ pub enum WorkbenchSection {
     Story,
     Characters,
     Worldbuilding,
+    Resources,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct ResourceItem {
+    pub title: String,
+    pub file_name: String,
+    pub is_image: bool,
+}
+
+impl ResourceItem {
+    pub fn new(title: String, file_name: String, is_image: bool) -> Self {
+        Self {
+            title,
+            file_name,
+            is_image,
+        }
+    }
+
+    pub fn display_name(&self) -> String {
+        let clean = self.title.trim();
+        if clean.is_empty() {
+            self.file_name.clone()
+        } else {
+            clean.to_owned()
+        }
+    }
+
+    pub fn markdown_link(&self) -> String {
+        let label = self.display_name().replace(']', "\\]");
+        format!("![{label}](resources/{})", self.file_name)
+    }
+
+    pub fn is_supported_image_path(path: &Path) -> bool {
+        path.extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|ext| {
+                matches!(
+                    ext.to_ascii_lowercase().as_str(),
+                    "png" | "jpg" | "jpeg" | "webp"
+                )
+            })
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -413,6 +456,8 @@ pub struct ViewSettings {
     pub chapters: Vec<ChapterItem>,
     pub characters: Vec<WorkbenchEntry>,
     pub worldbuilding: Vec<WorkbenchEntry>,
+    pub resources: Vec<ResourceItem>,
+    pub selected_resource: Option<usize>,
     pub active_section: Option<WorkbenchSection>,
     pub active_index: Option<usize>,
     pub open_tabs: Vec<OpenTab>,
@@ -420,8 +465,10 @@ pub struct ViewSettings {
     pub split: SplitLayout,
     pub focused_pane: usize,
     pub pane_tabs: [Option<OpenTab>; 4],
-    /// Zoom recordado de cada panel (el panel enfocado usa `zoom`).
+    /// Zoom recordado de cada panel.
     pub pane_zoom: [f32; 4],
+    /// Autoajuste (`fit`) recordado de cada panel.
+    pub pane_fit: [bool; 4],
     // Panel izquierdo (workbench): visible y acoplado o flotante.
     pub show_workbench: bool,
     pub workbench_floating: bool,
@@ -460,6 +507,8 @@ impl ViewSettings {
             chapters: Vec::new(),
             characters: Vec::new(),
             worldbuilding: Vec::new(),
+            resources: Vec::new(),
+            selected_resource: None,
             active_section: None,
             active_index: None,
             open_tabs: Vec::new(),
@@ -467,11 +516,69 @@ impl ViewSettings {
             focused_pane: 0,
             pane_tabs: [None; 4],
             pane_zoom: [1.0; 4],
+            pane_fit: [true; 4],
             show_workbench: true,
             workbench_floating: false,
             workbench_pos: pos2(70.0, 96.0),
             workbench_dragging: false,
             workbench_grab: vec2(70.0, 11.0),
+        }
+    }
+
+    pub fn set_pane_zoom(&mut self, pane: usize, zoom: f32) {
+        if pane < 4 {
+            let clamped = zoom.clamp(0.5, 3.0);
+            self.pane_zoom[pane] = clamped;
+            self.pane_fit[pane] = false;
+            if pane == self.focused_pane {
+                self.zoom = clamped;
+                self.fit = false;
+            }
+        }
+    }
+
+    pub fn set_pane_fit(&mut self, pane: usize, fit: bool) {
+        if pane < 4 {
+            self.pane_fit[pane] = fit;
+            if pane == self.focused_pane {
+                self.fit = fit;
+            }
+        }
+    }
+
+    /// Actualiza `open_tabs`, `pane_tabs` y los índices activos tras eliminar un ítem
+    /// en `section` en la posición `removed_idx`.
+    pub fn adjust_tabs_on_remove(&mut self, section: WorkbenchSection, removed_idx: usize) {
+        let remap = |tab: OpenTab| -> Option<OpenTab> {
+            if tab.section != section {
+                return Some(tab);
+            }
+            if tab.index == removed_idx {
+                None
+            } else if tab.index > removed_idx {
+                Some(OpenTab {
+                    section,
+                    index: tab.index - 1,
+                })
+            } else {
+                Some(tab)
+            }
+        };
+
+        self.open_tabs = self.open_tabs.iter().copied().filter_map(remap).collect();
+        for slot in self.pane_tabs.iter_mut() {
+            *slot = slot.and_then(remap);
+        }
+
+        if self.active_section == Some(section) {
+            if let Some(cur) = self.active_index {
+                if cur == removed_idx {
+                    self.active_section = None;
+                    self.active_index = None;
+                } else if cur > removed_idx {
+                    self.active_index = Some(cur - 1);
+                }
+            }
         }
     }
 
@@ -557,7 +664,6 @@ impl ViewSettings {
             self.pane_tabs.swap(a, b);
         }
     }
-
 
     pub fn save_preferences(&self) -> std::io::Result<()> {
         crate::theme::Preferences {

@@ -58,7 +58,6 @@ impl NovelEditor {
         }
     }
 
-
     fn poll_update(&mut self) {
         if let Ok(notice) = self.update_rx.try_recv() {
             if self.view.check_updates
@@ -87,6 +86,7 @@ impl NovelEditor {
             chapters: self.view.chapters.clone(),
             characters: self.view.characters.clone(),
             worldbuilding: self.view.worldbuilding.clone(),
+            resources: self.view.resources.clone(),
             open_tabs: self.view.open_tabs.clone(),
             active_section: self.view.active_section,
             active_index: self.view.active_index,
@@ -97,16 +97,25 @@ impl NovelEditor {
         self.view.chapters = data.chapters;
         self.view.characters = data.characters;
         self.view.worldbuilding = data.worldbuilding;
+        self.view.resources = data.resources;
+        self.view.selected_resource = if self.view.resources.is_empty() {
+            None
+        } else {
+            Some(0)
+        };
         self.view.open_tabs = data.open_tabs;
         self.view.active_section = data.active_section;
         self.view.active_index = data.active_index;
         self.view.workspace_empty = self.view.chapters.is_empty()
             && self.view.characters.is_empty()
-            && self.view.worldbuilding.is_empty();
+            && self.view.worldbuilding.is_empty()
+            && self.view.resources.is_empty();
 
         if let (Some(sec), Some(idx)) = (self.view.active_section, self.view.active_index) {
-            open_and_focus_tab(sec, idx, &mut self.doc, &mut self.view);
-            self.view.has_pages = true;
+            if sec != WorkbenchSection::Resources {
+                open_and_focus_tab(sec, idx, &mut self.doc, &mut self.view);
+                self.view.has_pages = true;
+            }
         } else if let Some(first_tab) = self.view.open_tabs.first().copied() {
             open_and_focus_tab(
                 first_tab.section,
@@ -154,6 +163,7 @@ impl NovelEditor {
                     }
                 }
             }
+            WorkbenchSection::Resources => {}
         }
     }
 
@@ -178,6 +188,12 @@ impl NovelEditor {
                 .get(tab.index)
                 .map(|c| format!("🌍 {}", c.display_name()))
                 .unwrap_or_else(|| format!("🌍 World {}", tab.index + 1)),
+            WorkbenchSection::Resources => self
+                .view
+                .resources
+                .get(tab.index)
+                .map(|r| format!("🖼️ {}", r.display_name()))
+                .unwrap_or_else(|| format!("🖼️ Resource {}", tab.index + 1)),
         }
     }
 
@@ -199,6 +215,7 @@ impl NovelEditor {
                 .worldbuilding
                 .get(tab.index)
                 .map(|i| (i.text.clone(), i.title.clone())),
+            WorkbenchSection::Resources => None,
         }
     }
 
@@ -242,6 +259,7 @@ impl NovelEditor {
                     }
                 }
             }
+            WorkbenchSection::Resources => {}
         }
         if changed {
             self.doc.dirty = true;
@@ -258,6 +276,8 @@ impl NovelEditor {
         };
         self.save_active_item();
         self.view.focused_pane = pane;
+        self.view.zoom = self.view.pane_zoom[pane];
+        self.view.fit = self.view.pane_fit[pane];
         open_and_focus_tab(tab.section, tab.index, &mut self.doc, &mut self.view);
     }
 
@@ -281,6 +301,8 @@ impl NovelEditor {
                 .find_map(|(i, t)| t.map(|t| (i, t)));
             if let Some((idx, t)) = next {
                 self.view.focused_pane = idx;
+                self.view.zoom = self.view.pane_zoom[idx];
+                self.view.fit = self.view.pane_fit[idx];
                 open_and_focus_tab(t.section, t.index, &mut self.doc, &mut self.view);
             } else {
                 self.view.active_section = None;
@@ -297,12 +319,17 @@ impl NovelEditor {
         self.view.sync_panes();
         let bg = crate::theme::color(self.view.theme.editor);
         let mut focused_pages = self.pages;
+        let mut hovered_pane: Option<usize> = None;
 
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(bg))
             .show(ctx, |ui| {
                 let rect = ui.max_rect();
                 let rects = ui::split_rects(self.view.split, rect, 5.0);
+
+                if let Some(pos) = ctx.input(|i| i.pointer.hover_pos()) {
+                    hovered_pane = rects.iter().position(|r| r.contains(pos));
+                }
 
                 // Clic en cualquier punto de un panel: ese panel pasa a tener el foco.
                 if ctx.input(|i| i.pointer.any_pressed()) {
@@ -318,9 +345,6 @@ impl NovelEditor {
                 let mut close: Option<(usize, OpenTab)> = None;
                 let mut focus_after: Option<usize> = None;
 
-                // Pestaña arrastrada desde la barra superior: al soltarla se
-                // reparte la vista (si solo había un panel) o se coloca la
-                // página en el panel que esté bajo el cursor.
                 let dragged_tab =
                     ctx.data(|d| d.get_temp::<OpenTab>(egui::Id::new("dragged_tab")));
                 let pointer_pos = ctx.input(|i| i.pointer.interact_pos());
@@ -365,7 +389,6 @@ impl NovelEditor {
                         .map(|t| self.tab_title(t))
                         .unwrap_or_else(|| "Sin página".to_owned());
 
-                    // Fondo y cabecera del panel.
                     ui.painter()
                         .rect_filled(pane_rect, 5.0, crate::theme::color(theme.editor));
                     ui.painter().rect_filled(
@@ -386,7 +409,6 @@ impl NovelEditor {
                         );
                     }
 
-                    // Cabecera: clic para enfocar, arrastrar para intercambiar paneles.
                     let header_resp = ui.interact(
                         header,
                         egui::Id::new(("pane_header", pane)),
@@ -404,9 +426,7 @@ impl NovelEditor {
                     if header_resp.drag_stopped() {
                         if let Some(src) = dragging {
                             if let Some(pos) = ui.ctx().input(|i| i.pointer.interact_pos()) {
-                                if let Some(dst) =
-                                    rects.iter().position(|r| r.contains(pos))
-                                {
+                                if let Some(dst) = rects.iter().position(|r| r.contains(pos)) {
                                     if src != dst {
                                         swap = Some((src, dst));
                                     }
@@ -439,7 +459,6 @@ impl NovelEditor {
                         },
                     );
 
-                    // Cerrar pestaña del panel.
                     if let Some(tab) = tab {
                         let close_rect = egui::Rect::from_center_size(
                             egui::pos2(header.right() - 13.0, header.center().y),
@@ -469,7 +488,6 @@ impl NovelEditor {
                         }
                     }
 
-                    // Menú para asignar cualquier pestaña abierta a este panel.
                     let menu_rect = egui::Rect::from_center_size(
                         egui::pos2(header.right() - 32.0, header.center().y),
                         egui::vec2(16.0, 16.0),
@@ -488,17 +506,12 @@ impl NovelEditor {
                         });
                     });
 
-                    // Cuerpo: el panel enfocado usa el documento global; los demás,
-                    // un documento temporal que se vuelca de nuevo al proyecto.
                     if let Some(tab) = tab {
                         let mut pane_view = self.view.clone();
                         pane_view.active_section = Some(tab.section);
                         pane_view.active_index = Some(tab.index);
-                        pane_view.zoom = if focused {
-                            self.view.zoom
-                        } else {
-                            self.view.pane_zoom[pane]
-                        };
+                        pane_view.zoom = self.view.pane_zoom[pane];
+                        pane_view.fit = self.view.pane_fit[pane];
 
                         let pages = if focused {
                             ui.scope_builder(
@@ -514,6 +527,8 @@ impl NovelEditor {
                             temp.text = text;
                             temp.format = self.doc.format.clone();
                             temp.format.header = title;
+                            temp.path = self.doc.path.clone();
+                            temp.project_name = self.doc.project_name.clone();
                             let pages = ui
                                 .scope_builder(
                                     egui::UiBuilder::new()
@@ -530,9 +545,12 @@ impl NovelEditor {
                             pages
                         };
 
+                        // Preservar zoom y fit por panel sin que un autoajuste global pise el zoom manual.
                         self.view.pane_zoom[pane] = pane_view.zoom;
+                        self.view.pane_fit[pane] = pane_view.fit;
                         if focused {
                             self.view.zoom = pane_view.zoom;
+                            self.view.fit = pane_view.fit;
                             focused_pages = pages;
                         }
                     } else {
@@ -546,7 +564,6 @@ impl NovelEditor {
                     }
                 }
 
-                // Vista previa del destino mientras se arrastra una pestaña.
                 let drop_accent = crate::theme::color(self.view.theme.accent);
                 if let Some((layout, dragged_pane)) = drop_single {
                     let preview = ui::split_rects(layout, rect, 5.0)[dragged_pane].shrink(1.0);
@@ -578,9 +595,6 @@ impl NovelEditor {
                                 (Some(section), Some(index)) => Some(OpenTab { section, index }),
                                 _ => None,
                             };
-                            // La página que ya estaba abierta se conserva en el
-                            // otro lado; si la arrastrada era la activa, se usa
-                            // cualquier otra pestaña abierta.
                             let other = if active != Some(tab) {
                                 active
                             } else {
@@ -592,6 +606,8 @@ impl NovelEditor {
                                 self.view.pane_tabs[1 - dragged_pane] = Some(other);
                                 self.view.pane_tabs[dragged_pane] = Some(tab);
                                 self.view.focused_pane = dragged_pane;
+                                self.view.zoom = self.view.pane_zoom[dragged_pane];
+                                self.view.fit = self.view.pane_fit[dragged_pane];
                                 open_and_focus_tab(
                                     tab.section,
                                     tab.index,
@@ -606,6 +622,8 @@ impl NovelEditor {
                                 Some(src) => {
                                     self.view.pane_tabs.swap(src, pane);
                                     self.view.focused_pane = pane;
+                                    self.view.zoom = self.view.pane_zoom[pane];
+                                    self.view.fit = self.view.pane_fit[pane];
                                     if let Some(t) = self.view.pane_tabs[pane] {
                                         open_and_focus_tab(
                                             t.section,
@@ -618,6 +636,8 @@ impl NovelEditor {
                                 None => {
                                     self.view.set_pane_tab(pane, Some(tab));
                                     self.view.focused_pane = pane;
+                                    self.view.zoom = self.view.pane_zoom[pane];
+                                    self.view.fit = self.view.pane_fit[pane];
                                     open_and_focus_tab(
                                         tab.section,
                                         tab.index,
@@ -632,7 +652,6 @@ impl NovelEditor {
                     }
                 }
 
-                // Acciones recogidas durante el dibujo.
                 if let Some((pane, tab)) = assign {
                     if let Some(t) = tab {
                         let active = match (self.view.active_section, self.view.active_index) {
@@ -641,7 +660,6 @@ impl NovelEditor {
                         };
                         self.view.set_pane_tab(pane, Some(t));
                         if active == Some(t) && pane != self.view.focused_pane {
-                            // Mover la página activa al panel destino (no duplicar el documento).
                             self.focus_pane(pane);
                         } else if pane == self.view.focused_pane {
                             self.save_active_item();
@@ -669,10 +687,12 @@ impl NovelEditor {
                 }
             });
 
+        ctx.data_mut(|d| d.insert_temp(egui::Id::new("hovered_pane"), hovered_pane));
         self.pages = focused_pages;
     }
 
-    fn create_new_chapter(&mut self) {        self.save_active_item();
+    fn create_new_chapter(&mut self) {
+        self.save_active_item();
 
         let num = self.view.chapters.len() + 1;
         self.view
@@ -737,6 +757,8 @@ impl NovelEditor {
         self.view.chapters.clear();
         self.view.characters.clear();
         self.view.worldbuilding.clear();
+        self.view.resources.clear();
+        self.view.selected_resource = None;
         self.view.open_tabs.clear();
         self.view.active_section = None;
         self.view.active_index = None;
@@ -746,7 +768,6 @@ impl NovelEditor {
 impl eframe::App for NovelEditor {
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
         if self.splash.is_some() {
-            // Fondo completamente transparente durante la pantalla de carga.
             [0.0, 0.0, 0.0, 0.0]
         } else {
             let [r, g, b] = self.view.theme.background;
@@ -786,16 +807,13 @@ impl eframe::App for NovelEditor {
             return;
         }
 
-        // Confirmar antes de cerrar con cambios sin guardar.
         if ctx.input(|i| i.viewport().close_requested()) && !self.doc.confirm_discard() {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
         }
 
-        // Salir del modo concentración con Escape antes de que otros widgets consuman la tecla.
         let escape_pressed = ctx.input(|i| i.key_pressed(egui::Key::Escape));
 
         let mut actions = Actions::default();
-        // Los atajos van antes del editor para que este no se quede con las teclas.
         ui::shortcuts::handle(ctx, &mut actions);
 
         if escape_pressed && self.view.focus_mode {
@@ -890,7 +908,13 @@ impl NovelEditor {
             self.view.focus_mode = !self.view.focus_mode;
         }
         if a.zoom_step != 0 {
-            self.view.zoom = (self.view.zoom + 0.1 * a.zoom_step as f32).clamp(0.5, 3.0);
+            let hovered = ctx
+                .data(|d| d.get_temp::<Option<usize>>(egui::Id::new("hovered_pane")))
+                .flatten();
+            let target_pane = hovered.unwrap_or(self.view.focused_pane);
+            let current_zoom = self.view.pane_zoom[target_pane];
+            self.view
+                .set_pane_zoom(target_pane, current_zoom + 0.1 * a.zoom_step as f32);
         }
         if let Some(align) = a.align {
             ui::editor::align_paragraphs(ctx, &mut self.doc, align, self.view.focused_pane);
