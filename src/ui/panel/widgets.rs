@@ -1,6 +1,6 @@
 //! Controles compartidos por las secciones del panel.
 
-use crate::settings::Alignment;
+use crate::{i18n::Language, settings::Alignment};
 use eframe::egui::{ComboBox, DragValue, Ui};
 
 pub(super) fn mm(ui: &mut Ui, label: &str, value: &mut f32) -> bool {
@@ -17,13 +17,14 @@ pub(super) fn align_combo(
     id: &str,
     value: &mut Alignment,
     options: &[Alignment],
+    lang: Language,
 ) -> bool {
     let before = *value;
     ComboBox::from_id_salt(id)
-        .selected_text(value.name())
+        .selected_text(value.name(lang))
         .show_ui(ui, |ui| {
             for &a in options {
-                ui.selectable_value(value, a, a.name());
+                ui.selectable_value(value, a, a.name(lang));
             }
         });
     before != *value

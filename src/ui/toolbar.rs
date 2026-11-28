@@ -6,7 +6,7 @@ use crate::{
     theme::color,
 };
 use eframe::egui::{
-    self, Color32, Context, Frame, Margin, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, Vec2,
+    self, Color32, Context, Frame, Margin, Pos2, Rect, Sense, Shape, Stroke, Vec2,
 };
 
 const WIDTH: f32 = 50.0;

@@ -6,6 +6,8 @@ use crate::{
 use eframe::egui::{self, Context, Frame, Slider};
 
 pub fn show(ctx: &Context, doc: &Document, view: &mut ViewSettings, pages: usize) {
+    let lang = view.language;
+    let tr = lang.tr();
     let hovered_pane = ctx
         .data(|d| d.get_temp::<Option<usize>>(egui::Id::new("hovered_pane")))
         .flatten();
@@ -18,8 +20,14 @@ pub fn show(ctx: &Context, doc: &Document, view: &mut ViewSettings, pages: usize
             ui.horizontal(|ui| {
                 let s = doc.stats();
                 ui.label(format!(
-                    "Caracteres: {}   Palabras: {}   Párrafos: {}   Páginas: {pages}",
-                    s.chars, s.words, s.paragraphs
+                    "{} {}   {} {}   {}: {}   {} {pages}",
+                    tr.stats_chars,
+                    s.chars,
+                    tr.stats_words,
+                    s.words,
+                    tr.menu_paragraph,
+                    s.paragraphs,
+                    tr.stats_pages
                 ));
                 ui.separator();
                 ui.label(doc.status.as_str());
@@ -40,11 +48,11 @@ pub fn show(ctx: &Context, doc: &Document, view: &mut ViewSettings, pages: usize
                     ui.label("Zoom");
                     ui.separator();
                     egui::ComboBox::from_id_salt("split_layout")
-                        .selected_text(view.split.name())
+                        .selected_text(view.split.name(lang))
                         .width(170.0)
                         .show_ui(ui, |ui| {
                             for layout in SplitLayout::ALL {
-                                ui.selectable_value(&mut view.split, layout, layout.name());
+                                ui.selectable_value(&mut view.split, layout, layout.name(lang));
                             }
                         });
                     ui.label("Distribución");

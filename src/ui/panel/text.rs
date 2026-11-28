@@ -39,7 +39,7 @@ pub(super) fn text_section(
         .changed();
     ui.horizontal(|ui| {
         ui.label(tr.text_alignment);
-        changed |= align_combo(ui, "align", &mut f.alignment, &Alignment::ALL);
+        changed |= align_combo(ui, "align", &mut f.alignment, &Alignment::ALL, lang);
     });
     changed
 }

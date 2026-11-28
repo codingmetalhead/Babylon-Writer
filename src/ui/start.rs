@@ -102,7 +102,8 @@ impl NovelEditor {
             return;
         }
 
-        let tr = self.view.language.tr();
+        let lang = self.view.language;
+        let tr = lang.tr();
         let font_backup = self.doc.format.font.clone();
         self.doc = Document::new();
         self.doc.format.font = font_backup;
@@ -126,13 +127,13 @@ impl NovelEditor {
                     1,
                     "Character",
                     tr.default_protagonist.to_owned(),
-                    character_sheet_template(1),
+                    character_sheet_template(1, lang),
                 ));
                 self.view.worldbuilding.push(WorkbenchEntry::new(
                     1,
                     "Entry",
                     tr.default_setting.to_owned(),
-                    worldbuilding_template(1),
+                    worldbuilding_template(1, lang),
                 ));
                 self.view.workspace_empty = false;
                 self.view.has_pages = true;
@@ -150,13 +151,13 @@ impl NovelEditor {
                     1,
                     "Character",
                     tr.default_key_char.to_owned(),
-                    character_sheet_template(1),
+                    character_sheet_template(1, lang),
                 ));
                 self.view.worldbuilding.push(WorkbenchEntry::new(
                     1,
                     "Entry",
                     tr.default_region.to_owned(),
-                    worldbuilding_template(1),
+                    worldbuilding_template(1, lang),
                 ));
                 self.view.workspace_empty = false;
                 self.view.has_pages = true;
