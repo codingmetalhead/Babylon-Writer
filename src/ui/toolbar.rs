@@ -1,5 +1,4 @@
-//! Toolbar vertical izquierdo: elige entre el espacio de trabajo y la torre 3D,
-//! y controla la visibilidad o modo flotante de los paneles laterales.
+//! Toolbar vertical izquierdo: elige entre el espacio de trabajo y la pizarra / torre.
 
 use crate::{
     i18n::Language,
@@ -29,29 +28,6 @@ fn tower_tip(lang: Language) -> &'static str {
     }
 }
 
-fn panel_tip(lang: Language, side: PanelSide) -> &'static str {
-    match (lang, side) {
-        (Language::Spanish, PanelSide::Left) => {
-            "Panel izquierdo\nClic: mostrar / ocultar · Clic derecho: flotante"
-        }
-        (Language::Spanish, PanelSide::Right) => {
-            "Panel derecho\nClic: mostrar / ocultar · Clic derecho: flotante"
-        }
-        (Language::English, PanelSide::Left) => {
-            "Left panel\nClick: show / hide · Right-click: floating"
-        }
-        (Language::English, PanelSide::Right) => {
-            "Right panel\nClick: show / hide · Right-click: floating"
-        }
-        (Language::Portuguese, PanelSide::Left) => {
-            "Painel esquerdo\nClique: mostrar / ocultar · Clique direito: flutuante"
-        }
-        (Language::Portuguese, PanelSide::Right) => {
-            "Painel direito\nClique: mostrar / ocultar · Clique direito: flutuante"
-        }
-    }
-}
-
 pub fn show(ctx: &Context, view: &mut ViewSettings) {
     let lang = view.language;
     let theme = view.theme;
@@ -68,13 +44,6 @@ pub fn show(ctx: &Context, view: &mut ViewSettings) {
             ui.vertical_centered(|ui| {
                 view_button(ui, view, ViewMode::Workspace, workspace_tip(lang));
                 view_button(ui, view, ViewMode::Tower, tower_tip(lang));
-
-                ui.add_space(4.0);
-                ui.separator();
-                ui.add_space(4.0);
-
-                panel_button(ui, view, PanelSide::Left, lang);
-                panel_button(ui, view, PanelSide::Right, lang);
             });
         });
 }
@@ -124,7 +93,6 @@ fn draw_workspace_icon(painter: &egui::Painter, center: Pos2, icon_color: Color3
     let fold = 4.0;
     let outline = Stroke::new(1.5_f32, icon_color);
 
-    // Contorno con esquina superior derecha recortada/doblada
     let top_right_notch = Pos2::new(rect.right() - fold, rect.top());
     let top_right_fold = Pos2::new(rect.right(), rect.top() + fold);
     painter.add(Shape::closed_line(
@@ -186,85 +154,4 @@ fn draw_tower_icon(painter: &egui::Painter, center: Pos2, icon_color: Color32) {
         vec![right, lower_right, lower, bottom],
         stroke,
     ));
-}
-
-#[derive(Clone, Copy)]
-enum PanelSide {
-    Left,
-    Right,
-}
-
-fn panel_button(ui: &mut egui::Ui, view: &mut ViewSettings, side: PanelSide, lang: Language) {
-    let theme = view.theme;
-    let visible = match side {
-        PanelSide::Left => view.show_workbench,
-        PanelSide::Right => view.show_panel,
-    };
-    let floating = match side {
-        PanelSide::Left => view.workbench_floating,
-        PanelSide::Right => view.panel_floating,
-    };
-
-    let (rect, resp) = ui.allocate_exact_size(Vec2::splat(BUTTON), Sense::click());
-    let hovered = resp.hovered();
-    let fill = if visible {
-        color(theme.active)
-    } else if hovered {
-        color(theme.active).gamma_multiply(0.5)
-    } else {
-        Color32::TRANSPARENT
-    };
-    if fill != Color32::TRANSPARENT {
-        ui.painter().rect_filled(rect, 8.0, fill);
-    }
-
-    let icon_color = if visible || hovered {
-        color(theme.text)
-    } else {
-        color(theme.muted)
-    };
-    let icon = Rect::from_center_size(rect.center(), Vec2::new(17.0, 15.0));
-    ui.painter().rect_stroke(
-        icon,
-        2.0,
-        Stroke::new(1.4_f32, icon_color),
-        StrokeKind::Inside,
-    );
-    let filled = match side {
-        PanelSide::Left => Rect::from_min_max(icon.min, Pos2::new(icon.center().x, icon.max.y)),
-        PanelSide::Right => Rect::from_min_max(Pos2::new(icon.center().x, icon.min.y), icon.max),
-    };
-    if visible {
-        ui.painter().rect_filled(filled.shrink(1.5), 1.5, icon_color);
-    }
-    if floating {
-        ui.painter().circle_filled(
-            Pos2::new(icon.right() - 1.0, icon.top() + 1.0),
-            2.6,
-            color(theme.accent),
-        );
-    }
-
-    if hovered {
-        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-    }
-    let resp = resp.on_hover_text(panel_tip(lang, side));
-    if resp.clicked() {
-        match side {
-            PanelSide::Left => view.show_workbench = !view.show_workbench,
-            PanelSide::Right => view.show_panel = !view.show_panel,
-        }
-    }
-    if resp.secondary_clicked() {
-        match side {
-            PanelSide::Left => {
-                view.workbench_floating = !view.workbench_floating;
-                view.show_workbench = true;
-            }
-            PanelSide::Right => {
-                view.panel_floating = !view.panel_floating;
-                view.show_panel = true;
-            }
-        }
-    }
 }
