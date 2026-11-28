@@ -1,7 +1,15 @@
 # Compilación de Rust
 /target/
+/dist/
 /dist-release/
 **/*.rs.bk
+
+# Build web (Trunk / wasm-bindgen / wasm-pack)
+index.html
+netlify.toml
+.trunk/
+pkg/
+*.wasm
 
 # Estado local de ejecución y proyectos recientes
 recent_projects.json

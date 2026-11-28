@@ -585,8 +585,8 @@ pub fn show_in(
     if view.fit {
         let natural_h = (doc.format.height * PX_PER_MM).max(1.0);
         let natural_w = (doc.format.width * PX_PER_MM).max(1.0);
-        let v_margin = (panel_h * 0.06).clamp(12.0, VERTICAL_BREATHING_MARGIN);
-        let h_margin = (panel_w * 0.06).clamp(12.0, HORIZONTAL_BREATHING_MARGIN);
+        let v_margin = (panel_h * 0.08).clamp(16.0, VERTICAL_BREATHING_MARGIN);
+        let h_margin = (panel_w * 0.14).clamp(28.0, HORIZONTAL_BREATHING_MARGIN);
         let avail_h = (panel_h - v_margin).max(60.0);
         let avail_w = (panel_w - h_margin).max(60.0);
         let zoom_h = avail_h / natural_h;
