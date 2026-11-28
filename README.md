@@ -81,16 +81,16 @@ Change the **Layout** option in the bottom bar to split the editor into two pane
 Use the vertical bar on the left:
 
 * **Workspace:** Write on the page.
-* **Tower:** See your project as a board of papers connected by threads. Scroll to zoom in and out, and click a paper to travel to it.
+* **Board:** See your project as a board of papers connected by threads. Scroll to zoom in and out, and click a paper to travel to it.
 
 <p align="center">
-  <img src="source/examples/example_5.png" alt="Tower board overview" width="100%">
+  <img src="source/examples/example_5.png" alt="Board overview" width="100%">
 </p>
 
 When you select a paper, a card appears at the bottom with its title and section. Click **Open in editor** to edit it, or **Overview** (or press `Esc`) to go back to the full board.
 
 <p align="center">
-  <img src="source/examples/example_6.png" alt="Tower board zoomed in on a paper" width="100%">
+  <img src="source/examples/example_6.png" alt="Board zoomed in on a paper" width="100%">
 </p>
 
 ### Export

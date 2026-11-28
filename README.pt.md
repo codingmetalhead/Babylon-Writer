@@ -81,16 +81,16 @@ Mude a opção **Distribuição** na barra inferior para dividir o editor em doi
 Use a barra vertical à esquerda:
 
 * **Workspace:** Escreva na página.
-* **Tower:** Veja seu projeto como um quadro de papéis ligados por fios. Use a roda do mouse para aproximar e afastar, e clique em um papel para ir até ele.
+* **Board:** Veja seu projeto como um quadro de papéis ligados por fios. Use a roda do mouse para aproximar e afastar, e clique em um papel para ir até ele.
 
 <p align="center">
-  <img src="source/examples/example_5.png" alt="Visão geral do quadro Tower" width="100%">
+  <img src="source/examples/example_5.png" alt="Visão geral do modo Board" width="100%">
 </p>
 
 Ao selecionar um papel, aparece um cartão na parte inferior com seu título e sua seção. Clique em **Open in editor** para editá-lo, ou em **Overview** (ou pressione `Esc`) para voltar ao quadro completo.
 
 <p align="center">
-  <img src="source/examples/example_6.png" alt="Quadro Tower com zoom em um papel" width="100%">
+  <img src="source/examples/example_6.png" alt="Modo Board com zoom em um papel" width="100%">
 </p>
 
 ### Exporte

@@ -81,16 +81,16 @@ Cambia la opción **Distribución** de la barra inferior para dividir el editor 
 Usa la barra vertical de la izquierda:
 
 * **Workspace:** Escribe sobre la hoja.
-* **Tower:** Ve tu proyecto como una pizarra de papeles unidos por hilos. Usa la rueda para acercar y alejar, y haz clic en un papel para viajar hasta él.
+* **Board:** Ve tu proyecto como una pizarra de papeles unidos por hilos. Usa la rueda para acercar y alejar, y haz clic en un papel para viajar hasta él.
 
 <p align="center">
-  <img src="source/examples/example_5.png" alt="Vista general de la pizarra Tower" width="100%">
+  <img src="source/examples/example_5.png" alt="Vista general del modo Board" width="100%">
 </p>
 
 Al seleccionar un papel aparece una tarjeta abajo con su título y su sección. Haz clic en **Open in editor** para editarlo, o en **Overview** (o pulsa `Esc`) para volver a la pizarra completa.
 
 <p align="center">
-  <img src="source/examples/example_6.png" alt="Pizarra Tower con zoom sobre un papel" width="100%">
+  <img src="source/examples/example_6.png" alt="Modo Board con zoom sobre un papel" width="100%">
 </p>
 
 ### Exporta
