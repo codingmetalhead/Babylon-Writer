@@ -15,6 +15,21 @@ pub const PAGE_PRESETS: &[(&str, f32, f32)] = &[
     ("Carta", 215.9, 279.4),
 ];
 
+fn installer_language_override() -> Option<Language> {
+    let local_app_data = std::env::var_os("LOCALAPPDATA")?;
+    let path = PathBuf::from(local_app_data)
+        .join("Babylon")
+        .join("installer_language.txt");
+    let raw = std::fs::read_to_string(&path).ok()?;
+    let _ = std::fs::remove_file(&path);
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "spanish" | "es" => Some(Language::Spanish),
+        "portuguese" | "pt" => Some(Language::Portuguese),
+        "english" | "en" => Some(Language::English),
+        _ => None,
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub enum StartScreen {
     Home,
@@ -29,7 +44,7 @@ pub enum ViewMode {
     /// Espacio de trabajo con la hoja de papel y el workbench.
     Workspace,
     /// Pizarra 3D con los papeles del proyecto y sus hilos.
-    Tower,
+    Board,
 }
 
 /// Distribución de la zona de edición: una o varias páginas a la vez.
@@ -392,7 +407,7 @@ impl PageFormat {
 pub struct ViewSettings {
     pub language: Language,
     pub theme: Palette,
-    /// Vista activa: espacio de trabajo o torre 3D.
+    /// Vista activa: espacio de trabajo o pizarra 3D.
     pub view_mode: ViewMode,
     pub show_preferences: bool,
     /// Hay cambios de color pendientes de guardar.
@@ -448,8 +463,9 @@ pub struct ViewSettings {
 impl ViewSettings {
     pub fn new(font_names: Vec<String>) -> Self {
         let prefs = crate::theme::Preferences::load();
-        Self {
-            language: prefs.language,
+        let initial_lang = installer_language_override().unwrap_or(prefs.language);
+        let settings = Self {
+            language: initial_lang,
             theme: prefs.palette,
             view_mode: ViewMode::Workspace,
             show_preferences: false,
@@ -491,7 +507,13 @@ impl ViewSettings {
             workbench_pos: pos2(70.0, 96.0),
             workbench_dragging: false,
             workbench_grab: vec2(70.0, 11.0),
+        };
+
+        if initial_lang != prefs.language {
+            let _ = settings.save_preferences();
         }
+
+        settings
     }
 
     pub fn set_pane_zoom(&mut self, pane: usize, zoom: f32) {

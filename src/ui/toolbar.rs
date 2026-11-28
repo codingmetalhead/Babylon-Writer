@@ -1,4 +1,4 @@
-//! Toolbar vertical izquierdo: elige entre el espacio de trabajo y la pizarra / torre.
+//! Toolbar vertical izquierdo: elige entre el espacio de trabajo y la pizarra.
 
 use crate::{
     i18n::Language,
@@ -20,7 +20,7 @@ fn workspace_tip(lang: Language) -> &'static str {
     }
 }
 
-fn tower_tip(lang: Language) -> &'static str {
+fn board_tip(lang: Language) -> &'static str {
     match lang {
         Language::Spanish => "Pizarra",
         Language::English => "Board",
@@ -43,7 +43,7 @@ pub fn show(ctx: &Context, view: &mut ViewSettings) {
 
             ui.vertical_centered(|ui| {
                 view_button(ui, view, ViewMode::Workspace, workspace_tip(lang));
-                view_button(ui, view, ViewMode::Tower, tower_tip(lang));
+                view_button(ui, view, ViewMode::Board, board_tip(lang));
             });
         });
 }
@@ -75,7 +75,7 @@ fn view_button(ui: &mut egui::Ui, view: &mut ViewSettings, mode: ViewMode, tip: 
     };
     match mode {
         ViewMode::Workspace => draw_workspace_icon(ui.painter(), rect.center(), icon_color),
-        ViewMode::Tower => draw_tower_icon(ui.painter(), rect.center(), icon_color),
+        ViewMode::Board => draw_board_icon(ui.painter(), rect.center(), icon_color),
     }
 
     if hovered {
@@ -128,7 +128,7 @@ fn draw_workspace_icon(painter: &egui::Painter, center: Pos2, icon_color: Color3
 }
 
 /// Cubo isométrico con trazo definido y cara superior sutil.
-fn draw_tower_icon(painter: &egui::Painter, center: Pos2, icon_color: Color32) {
+fn draw_board_icon(painter: &egui::Painter, center: Pos2, icon_color: Color32) {
     let s = 7.6;
     let top = Pos2::new(center.x, center.y - s);
     let right = Pos2::new(center.x + s * 0.9, center.y - s * 0.45);

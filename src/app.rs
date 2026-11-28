@@ -836,7 +836,7 @@ impl eframe::App for NovelEditor {
 
         self.apply(ctx, actions);
 
-        if self.view.view_mode == ViewMode::Tower {
+        if self.view.view_mode == ViewMode::Board {
             if let Some((section, index)) = ui::board::show(ctx, &mut self.view) {
                 self.save_active_item();
                 open_and_focus_tab(section, index, &mut self.doc, &mut self.view);
