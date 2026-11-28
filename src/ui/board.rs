@@ -136,7 +136,7 @@ fn project(p: Vec3, cam: &Camera, viewport: Rect) -> Option<Projected> {
     })
 }
 
-// --- Contenido de la torre --------------------------------------------------
+// --- Contenido de la pizarra ------------------------------------------------
 
 struct Paper<'a> {
     section: WorkbenchSection,
@@ -455,7 +455,7 @@ fn draw_paper(
 // --- Estado persistente entre frames ---------------------------------------
 
 #[derive(Clone)]
-struct TowerState {
+struct BoardState {
     cam: Camera,
     selected: Option<(WorkbenchSection, usize)>,
     focus_dir: Vec3,
@@ -463,7 +463,7 @@ struct TowerState {
     initialized: bool,
 }
 
-impl Default for TowerState {
+impl Default for BoardState {
     fn default() -> Self {
         Self {
             cam: Camera::default(),
@@ -476,10 +476,10 @@ impl Default for TowerState {
 }
 
 fn state_id() -> Id {
-    Id::new("tower_state")
+    Id::new("board_state")
 }
 
-fn desired_camera(papers: &[Paper], state: &TowerState) -> Camera {
+fn desired_camera(papers: &[Paper], state: &BoardState) -> Camera {
     if let Some((section, index)) = state.selected {
         if let Some(paper) = papers
             .iter()
@@ -497,14 +497,14 @@ fn desired_camera(papers: &[Paper], state: &TowerState) -> Camera {
 
 // --- Punto de entrada -------------------------------------------------------
 
-/// Dibuja la torre 3D. Devuelve el papel que el usuario quiere abrir en el
+/// Dibuja la pizarra 3D. Devuelve el papel que el usuario quiere abrir en el
 /// editor, si ha pulsado "Abrir en el editor".
 pub fn show(ctx: &Context, view: &ViewSettings) -> Option<(WorkbenchSection, usize)> {
     let lang = view.language;
     let tr = lang.tr();
     let papers = build_papers(view);
     let mut state = ctx
-        .data(|d| d.get_temp::<TowerState>(state_id()))
+        .data(|d| d.get_temp::<BoardState>(state_id()))
         .unwrap_or_default();
     let mut open_request = None;
 
@@ -683,7 +683,7 @@ pub fn show(ctx: &Context, view: &ViewSettings) -> Option<(WorkbenchSection, usi
                 let dark = Color32::from_rgb(45, 42, 48);
                 let gray = Color32::from_rgb(120, 115, 108);
 
-                egui::Area::new(Id::new("tower_card"))
+                egui::Area::new(Id::new("board_card"))
                     .anchor(Align2::LEFT_BOTTOM, Vec2::new(64.0, -22.0))
                     .show(ctx, |ui| {
                         egui::Frame::new()

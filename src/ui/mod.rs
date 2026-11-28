@@ -52,6 +52,7 @@ pub fn split_rects(layout: SplitLayout, rect: Rect, gap: f32) -> Vec<Rect> {
     }
 }
 
+pub mod board;
 pub mod editor;
 pub mod layout;
 pub mod menu;
@@ -64,7 +65,6 @@ pub mod start;
 pub mod status_bar;
 pub mod tabs;
 pub mod toolbar;
-pub mod tower;
 pub mod workspace;
 
 /// Algo que se inserta en el cursor.

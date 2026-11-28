@@ -187,7 +187,7 @@ impl NovelEditor {
                 .worldbuilding
                 .get(tab.index)
                 .map(|c| format!("🌍 {}", c.display_name()))
-                .unwrap_or_else(|| format!("🌍 World {}", tab.index + 1)),
+                .unwrap_or_else(|| format!("🌍 Entry {}", tab.index + 1)),
             WorkbenchSection::Resources => self
                 .view
                 .resources
@@ -837,7 +837,7 @@ impl eframe::App for NovelEditor {
         self.apply(ctx, actions);
 
         if self.view.view_mode == ViewMode::Tower {
-            if let Some((section, index)) = ui::tower::show(ctx, &mut self.view) {
+            if let Some((section, index)) = ui::board::show(ctx, &mut self.view) {
                 self.save_active_item();
                 open_and_focus_tab(section, index, &mut self.doc, &mut self.view);
                 self.view.view_mode = ViewMode::Workspace;
