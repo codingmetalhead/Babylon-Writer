@@ -3,14 +3,15 @@ use crate::{
     fonts,
     novel_format::{NovelProjectData, NOVEL_FORMAT_VERSION},
     settings::{
-        character_sheet_template, worldbuilding_template, ChapterItem, StartScreen, ViewSettings,
-        WorkbenchEntry, WorkbenchSection,
+        character_sheet_template, worldbuilding_template, ChapterItem, StartScreen, ViewMode,
+        ViewSettings, WorkbenchEntry, WorkbenchSection,
     },
     ui::{self, splash::Splash, workspace::open_and_focus_tab, Actions},
+    update::{self, ReleaseNotice},
     NORMAL_SIZE,
 };
 use eframe::egui;
-use std::path::PathBuf;
+use std::{path::PathBuf, sync::mpsc::Receiver};
 
 pub struct NovelEditor {
     pub(crate) doc: Document,
@@ -19,6 +20,8 @@ pub struct NovelEditor {
     /// `Some` mientras se muestra la pantalla de carga.
     splash: Option<Splash>,
     last_monitor_size: Option<egui::Vec2>,
+    update_rx: Receiver<ReleaseNotice>,
+    pending_update: Option<ReleaseNotice>,
 }
 
 impl NovelEditor {
@@ -35,12 +38,15 @@ impl NovelEditor {
         view.recent_files = load_recent_projects();
         view.theme.apply(&cc.egui_ctx);
 
+        let update_rx = update::spawn_check(view.check_updates, cc.egui_ctx.clone());
         Self {
             doc,
             view,
             pages: 1,
             splash: Some(Splash::new(&cc.egui_ctx)),
             last_monitor_size: None,
+            update_rx,
+            pending_update: None,
         }
     }
 
@@ -49,6 +55,20 @@ impl NovelEditor {
             let x = ((mon.x - NORMAL_SIZE[0]) * 0.5).max(0.0);
             let y = ((mon.y - NORMAL_SIZE[1]) * 0.5).max(0.0);
             ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(egui::pos2(x, y)));
+        }
+    }
+
+
+    fn poll_update(&mut self) {
+        if let Ok(notice) = self.update_rx.try_recv() {
+            if self.view.check_updates
+                && !update::is_ignored(&notice.version, self.view.ignored_update.as_deref())
+            {
+                self.pending_update = Some(notice);
+            }
+        }
+        if !self.view.check_updates {
+            self.pending_update = None;
         }
     }
 
@@ -241,11 +261,14 @@ impl eframe::App for NovelEditor {
             self.center_normal_window(ctx);
         }
 
+        self.poll_update();
+
         if self.view.start_screen != StartScreen::Editor {
             self.show_start_window(ctx);
             ctx.send_viewport_cmd(egui::ViewportCommand::Title(
                 "Editor de Novelas Ligeras".to_owned(),
             ));
+            ui::overlays::update_banner(ctx, &mut self.view, &mut self.pending_update);
             return;
         }
 
@@ -267,18 +290,27 @@ impl eframe::App for NovelEditor {
         }
 
         if !self.view.focus_mode {
-            ui::menu::show(ctx, &self.doc, &mut self.view, &mut actions);
-            ui::workspace::show(ctx, &mut self.doc, &mut self.view, &mut actions);
-            ui::status_bar::show(ctx, &self.doc, &mut self.view, self.pages);
-            if self.view.show_panel {
-                ui::panel::show(ctx, &mut self.doc, &mut self.view, self.pages);
+            ui::toolbar::show(ctx, &mut self.view);
+            if self.view.view_mode == ViewMode::Workspace {
+                ui::menu::show(ctx, &self.doc, &mut self.view, &mut actions);
+                ui::workspace::show(ctx, &mut self.doc, &mut self.view, &mut actions);
+                ui::status_bar::show(ctx, &self.doc, &mut self.view, self.pages);
+                if self.view.show_panel {
+                    ui::panel::show(ctx, &mut self.doc, &mut self.view, self.pages);
+                }
+                self.show_tabs_bar(ctx);
             }
-            self.show_tabs_bar(ctx);
         }
 
         self.apply(ctx, actions);
 
-        if self.view.has_pages {
+        if self.view.view_mode == ViewMode::Tower {
+            if let Some((section, index)) = ui::tower::show(ctx, &mut self.view) {
+                self.save_active_item();
+                open_and_focus_tab(section, index, &mut self.doc, &mut self.view);
+                self.view.view_mode = ViewMode::Workspace;
+            }
+        } else if self.view.has_pages {
             self.pages = ui::editor::show(ctx, &mut self.doc, &mut self.view);
             self.save_active_item();
         } else {
@@ -291,6 +323,7 @@ impl eframe::App for NovelEditor {
         }
 
         ui::preferences::show(ctx, &mut self.view);
+        ui::overlays::update_banner(ctx, &mut self.view, &mut self.pending_update);
 
         ctx.send_viewport_cmd(egui::ViewportCommand::Title(self.doc.window_title()));
     }

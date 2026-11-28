@@ -11,6 +11,8 @@ pub mod splash;
 pub mod start;
 pub mod status_bar;
 pub mod tabs;
+pub mod toolbar;
+pub mod tower;
 pub mod workspace;
 
 /// Algo que se inserta en el cursor.

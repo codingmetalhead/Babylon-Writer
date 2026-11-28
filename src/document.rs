@@ -166,6 +166,11 @@ fn strip_inline(s: &str) -> String {
         .collect()
 }
 
+/// Texto visible de una línea: sin marca de alineación ni marcas de estilo.
+pub fn plain_line(line: &str) -> String {
+    strip_inline(split_marker(line).1)
+}
+
 /// Texto sin marcas de alineación, de estilo ni saltos de página.
 fn clean_text(text: &str) -> String {
     text.split('\n')

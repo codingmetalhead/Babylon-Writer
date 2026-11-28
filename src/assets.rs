@@ -6,10 +6,13 @@ use std::{env, fs, path::PathBuf};
 /// El banner va incluido dentro del ejecutable.
 const BANNER: &[u8] = include_bytes!("../source/babylon-banner.png");
 
+/// El icono de ventana también va embebido; si falla la lectura, se busca en disco.
+const ICON: &[u8] = include_bytes!("../source/babylon.ico");
+
 /// Ancho máximo de textura: algunas GPU no admiten imágenes más grandes.
 const BANNER_MAX_WIDTH: u32 = 1600;
 
-/// Busca `source/babylon.ico` en el directorio actual o junto al .exe.
+/// Busca `source/babylon.ico` en el directorio actual o junto al .exe (recurso de respaldo).
 fn find_icon() -> Option<PathBuf> {
     let mut candidates = vec![PathBuf::from("source/babylon.ico")];
     if let Some(dir) = env::current_exe()
@@ -22,10 +25,8 @@ fn find_icon() -> Option<PathBuf> {
     candidates.into_iter().find(|p| p.is_file())
 }
 
-/// Icono de la ventana y la barra de tareas. `None` si no se encuentra o no se puede leer.
-pub fn window_icon() -> Option<IconData> {
-    let bytes = fs::read(find_icon()?).ok()?;
-    let rgba = image::load_from_memory_with_format(&bytes, image::ImageFormat::Ico)
+fn icon_from_bytes(bytes: &[u8]) -> Option<IconData> {
+    let rgba = image::load_from_memory_with_format(bytes, image::ImageFormat::Ico)
         .ok()?
         .into_rgba8();
     let (width, height) = rgba.dimensions();
@@ -34,6 +35,15 @@ pub fn window_icon() -> Option<IconData> {
         width,
         height,
     })
+}
+
+/// Icono de la ventana y la barra de tareas. `None` si no se puede leer ninguno.
+pub fn window_icon() -> Option<IconData> {
+    if let Some(icon) = icon_from_bytes(ICON) {
+        return Some(icon);
+    }
+    let bytes = fs::read(find_icon()?).ok()?;
+    icon_from_bytes(&bytes)
 }
 
 pub fn banner() -> Option<ColorImage> {

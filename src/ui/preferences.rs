@@ -1,4 +1,4 @@
-//! Ventana de preferencias: colores de la interfaz.
+//! Ventana de preferencias: colores de la interfaz y actualizaciones.
 
 use crate::{settings::ViewSettings, theme::Palette};
 use eframe::egui::{self, Context, Window};
@@ -9,7 +9,7 @@ pub fn show(ctx: &Context, view: &mut ViewSettings) {
     }
     let mut open = true;
     let before = view.theme;
-    let theme = &mut view.theme;
+    let before_updates = view.check_updates;
 
     Window::new("Preferencias")
         .open(&mut open)
@@ -19,8 +19,8 @@ pub fn show(ctx: &Context, view: &mut ViewSettings) {
             ui.label("Temas");
             ui.horizontal(|ui| {
                 for (name, preset) in Palette::PRESETS {
-                    if ui.selectable_label(*theme == preset, name).clicked() {
-                        *theme = preset;
+                    if ui.selectable_label(view.theme == preset, name).clicked() {
+                        view.theme = preset;
                     }
                 }
             });
@@ -31,31 +31,40 @@ pub fn show(ctx: &Context, view: &mut ViewSettings) {
                 .spacing([24.0, 6.0])
                 .show(ui, |ui| {
                     for (name, value) in [
-                        ("Fondo", &mut theme.background),
-                        ("Paneles y barras", &mut theme.panel),
-                        ("Barra de pestañas", &mut theme.tab_bar),
-                        ("Fondo del editor", &mut theme.editor),
-                        ("Ventanas", &mut theme.card),
-                        ("Elemento activo", &mut theme.active),
-                        ("Bordes y líneas", &mut theme.border),
-                        ("Acento", &mut theme.accent),
-                        ("Texto", &mut theme.text),
-                        ("Texto secundario", &mut theme.muted),
+                        ("Fondo", &mut view.theme.background),
+                        ("Paneles y barras", &mut view.theme.panel),
+                        ("Barra de pestañas", &mut view.theme.tab_bar),
+                        ("Fondo del editor", &mut view.theme.editor),
+                        ("Ventanas", &mut view.theme.card),
+                        ("Elemento activo", &mut view.theme.active),
+                        ("Bordes y líneas", &mut view.theme.border),
+                        ("Acento", &mut view.theme.accent),
+                        ("Texto", &mut view.theme.text),
+                        ("Texto secundario", &mut view.theme.muted),
                     ] {
                         ui.label(name);
                         ui.color_edit_button_srgb(value);
                         ui.end_row();
                     }
                 });
+            ui.separator();
+            ui.label("Actualizaciones");
+            ui.checkbox(
+                &mut view.check_updates,
+                "Avisarme si hay una nueva versión",
+            );
         });
 
     if view.theme != before {
         view.theme.apply(ctx);
         view.theme_dirty = true;
     }
+    if view.check_updates != before_updates {
+        view.theme_dirty = true;
+    }
     // Se guarda al soltar el ratón o al cerrar, no en cada paso del selector.
     if view.theme_dirty && (!open || !ctx.input(|i| i.pointer.any_down())) {
-        if let Err(e) = view.theme.save() {
+        if let Err(e) = view.save_preferences() {
             eprintln!("No se pudieron guardar las preferencias: {e}");
         }
         view.theme_dirty = false;

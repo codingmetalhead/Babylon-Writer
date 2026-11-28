@@ -8,6 +8,7 @@ mod novel_format;
 mod settings;
 mod theme;
 mod ui;
+mod update;
 
 use eframe::egui;
 

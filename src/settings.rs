@@ -23,6 +23,54 @@ pub enum StartScreen {
     Editor,
 }
 
+/// Vista principal del editor, elegida en el toolbar vertical.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum ViewMode {
+    /// Espacio de trabajo con la hoja de papel y el workbench.
+    Workspace,
+    /// Pizarra 3D con los papeles del proyecto y sus hilos.
+    Tower,
+}
+
+/// Distribución de la zona de edición: una o varias páginas a la vez.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum SplitLayout {
+    Single,
+    TwoVertical,
+    TwoHorizontal,
+    Three,
+    Four,
+}
+
+impl SplitLayout {
+    pub const ALL: [SplitLayout; 5] = [
+        Self::Single,
+        Self::TwoVertical,
+        Self::TwoHorizontal,
+        Self::Three,
+        Self::Four,
+    ];
+
+    pub fn count(self) -> usize {
+        match self {
+            Self::Single => 1,
+            Self::TwoVertical | Self::TwoHorizontal => 2,
+            Self::Three => 3,
+            Self::Four => 4,
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Single => "Simple",
+            Self::TwoVertical => "Doble (lado a lado)",
+            Self::TwoHorizontal => "Doble (arriba / abajo)",
+            Self::Three => "Triple",
+            Self::Four => "Cuádruple",
+        }
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum WorkbenchSection {
     Story,
@@ -332,9 +380,15 @@ impl PageFormat {
 /// Ajustes de pantalla (no cambian el documento).
 pub struct ViewSettings {
     pub theme: Palette,
+    /// Vista activa: espacio de trabajo o torre 3D.
+    pub view_mode: ViewMode,
     pub show_preferences: bool,
     /// Hay cambios de color pendientes de guardar.
     pub theme_dirty: bool,
+    /// Si es false, no se consulta GitHub por actualizaciones.
+    pub check_updates: bool,
+    /// Versión ignorada (sin el prefijo v) al pulsar Ignorar.
+    pub ignored_update: Option<String>,
     pub font_names: Vec<String>,
     pub zoom: f32,
     /// Si es true, ajusta la hoja para ocupar casi todo el alto visible con margen.
@@ -365,10 +419,14 @@ pub struct ViewSettings {
 
 impl ViewSettings {
     pub fn new(font_names: Vec<String>) -> Self {
+        let prefs = crate::theme::Preferences::load();
         Self {
-            theme: Palette::load(),
+            theme: prefs.palette,
+            view_mode: ViewMode::Workspace,
             show_preferences: false,
             theme_dirty: false,
+            check_updates: prefs.check_updates,
+            ignored_update: prefs.ignored_update,
             font_names,
             zoom: 1.0,
             fit: true,
@@ -393,6 +451,16 @@ impl ViewSettings {
             active_index: None,
             open_tabs: Vec::new(),
         }
+    }
+
+
+    pub fn save_preferences(&self) -> std::io::Result<()> {
+        crate::theme::Preferences {
+            palette: self.theme,
+            check_updates: self.check_updates,
+            ignored_update: self.ignored_update.clone(),
+        }
+        .save()
     }
 
     pub fn shows_subtitle(&self) -> bool {

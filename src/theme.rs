@@ -105,6 +105,46 @@ impl Palette {
         ctx.set_visuals(v);
     }
 
+    pub fn load() -> Self {
+        Preferences::load().palette
+    }
+
+    /// Guarda solo la paleta, conservando el resto de `preferences.json`.
+    pub fn save(&self) -> std::io::Result<()> {
+        let mut prefs = Preferences::load();
+        prefs.palette = *self;
+        prefs.save()
+    }
+}
+
+fn default_true() -> bool {
+    true
+}
+
+/// Preferencias persistentes: paleta + aviso de actualizaciones.
+/// El `flatten` de la paleta mantiene compatibilidad con el JSON anterior.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Preferences {
+    #[serde(flatten)]
+    pub palette: Palette,
+    #[serde(default = "default_true")]
+    pub check_updates: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ignored_update: Option<String>,
+}
+
+impl Default for Preferences {
+    fn default() -> Self {
+        Self {
+            palette: Palette::default(),
+            check_updates: true,
+            ignored_update: None,
+        }
+    }
+}
+
+impl Preferences {
     fn path() -> PathBuf {
         env::current_exe()
             .ok()
@@ -113,10 +153,17 @@ impl Palette {
     }
 
     pub fn load() -> Self {
-        fs::read_to_string(Self::path())
-            .ok()
-            .and_then(|s| serde_json::from_str(&s).ok())
-            .unwrap_or_default()
+        let Ok(s) = fs::read_to_string(Self::path()) else {
+            return Self::default();
+        };
+        serde_json::from_str(&s).unwrap_or_else(|_| {
+            serde_json::from_str::<Palette>(&s)
+                .map(|palette| Self {
+                    palette,
+                    ..Self::default()
+                })
+                .unwrap_or_default()
+        })
     }
 
     pub fn save(&self) -> std::io::Result<()> {
