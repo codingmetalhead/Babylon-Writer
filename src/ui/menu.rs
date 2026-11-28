@@ -44,7 +44,11 @@ pub fn show(ctx: &Context, _doc: &Document, view: &mut ViewSettings, a: &mut Act
                     }
                 });
                 ui.menu_button("Vista", |ui| {
+                    ui.checkbox(&mut view.show_workbench, "Panel de workbench");
+                    ui.checkbox(&mut view.workbench_floating, "Workbench flotante");
                     ui.checkbox(&mut view.show_panel, "Panel de formato");
+                    ui.checkbox(&mut view.panel_floating, "Panel de formato flotante");
+                    ui.separator();
                     ui.checkbox(&mut view.show_margins, "Guías de márgenes");
                     ui.checkbox(&mut view.drop_cap, "Letra capital grande");
                     a.toggle_focus |= item(ui, "Modo concentración", "F11");

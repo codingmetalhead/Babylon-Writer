@@ -10,7 +10,7 @@ use crate::{
 use eframe::egui::{
     self,
     text::{CCursor, CCursorRange},
-    Color32, Context, Frame, Id, Margin, Painter, Rect, Sense, Stroke, StrokeKind, TextEdit,
+    Color32, Context, Id, Margin, Painter, Rect, Sense, Stroke, StrokeKind, TextEdit,
     UiBuilder,
 };
 use std::collections::HashMap;
@@ -136,14 +136,14 @@ fn first_letter_char(text: &str) -> Option<char> {
         .find(|c| c.is_alphabetic() || c.is_numeric())
 }
 
-fn editor_id() -> Id {
-    Id::new("editor_principal")
+fn editor_id(pane: usize) -> Id {
+    Id::new(("editor_principal", pane))
 }
 
 /// Selección actual en posiciones de carácter (inicio, fin).
-fn selection(ctx: &Context, text: &str) -> (usize, usize) {
+fn selection(ctx: &Context, text: &str, pane: usize) -> (usize, usize) {
     let len = text.chars().count();
-    TextEdit::load_state(ctx, editor_id())
+    TextEdit::load_state(ctx, editor_id(pane))
         .and_then(|s| s.cursor.char_range())
         .map(|r| {
             let (a, b) = (r.primary.index.min(len), r.secondary.index.min(len));
@@ -152,8 +152,8 @@ fn selection(ctx: &Context, text: &str) -> (usize, usize) {
         .unwrap_or((len, len))
 }
 
-fn set_selection(ctx: &Context, start: usize, end: usize) {
-    let id = editor_id();
+fn set_selection(ctx: &Context, start: usize, end: usize, pane: usize) {
+    let id = editor_id(pane);
     let mut state = TextEdit::load_state(ctx, id).unwrap_or_default();
     state.cursor.set_char_range(Some(CCursorRange::two(
         CCursor::new(start),
@@ -170,8 +170,8 @@ fn byte_at(text: &str, char_index: usize) -> usize {
 }
 
 /// Inserta un símbolo en el cursor. Las comillas envuelven la selección.
-pub fn insert(ctx: &Context, doc: &mut Document, what: Insert) {
-    let (start, end) = selection(ctx, &doc.text);
+pub fn insert(ctx: &Context, doc: &mut Document, what: Insert, pane: usize) {
+    let (start, end) = selection(ctx, &doc.text, pane);
     let (a, b) = (byte_at(&doc.text, start), byte_at(&doc.text, end));
     let selected = doc.text[a..b].to_owned();
     let at_line_start = a == 0 || doc.text[..a].ends_with('\n');
@@ -199,22 +199,22 @@ pub fn insert(ctx: &Context, doc: &mut Document, what: Insert) {
     };
     doc.text.replace_range(a..b, &new);
     doc.dirty = true;
-    set_selection(ctx, start + cursor, start + cursor);
+    set_selection(ctx, start + cursor, start + cursor, pane);
 }
 
 /// Pone o quita un estilo (negrita, cursiva, subrayado, tachado) en la selección.
 /// Sin selección, deja el cursor entre dos marcas para escribir ya con ese estilo.
 /// Cada línea se envuelve por separado porque los estilos se reinician al saltar de línea.
-pub fn toggle_style(ctx: &Context, doc: &mut Document, style: Inline) {
+pub fn toggle_style(ctx: &Context, doc: &mut Document, style: Inline, pane: usize) {
     let tok = style.token();
     let tl = tok.chars().count();
-    let (start, end) = selection(ctx, &doc.text);
+    let (start, end) = selection(ctx, &doc.text, pane);
     let (a, b) = (byte_at(&doc.text, start), byte_at(&doc.text, end));
 
     if start == end {
         doc.text.insert_str(a, &format!("{tok}{tok}"));
         doc.dirty = true;
-        set_selection(ctx, start + tl, start + tl);
+        set_selection(ctx, start + tl, start + tl, pane);
         return;
     }
 
@@ -224,7 +224,7 @@ pub fn toggle_style(ctx: &Context, doc: &mut Document, style: Inline) {
         doc.text.replace_range(b..b + tok.len(), "");
         doc.text.replace_range(a - tok.len()..a, "");
         doc.dirty = true;
-        set_selection(ctx, start - tl, end - tl);
+        set_selection(ctx, start - tl, end - tl, pane);
         return;
     }
 
@@ -248,13 +248,13 @@ pub fn toggle_style(ctx: &Context, doc: &mut Document, style: Inline) {
     let len = new.chars().count();
     doc.text.replace_range(a..b, &new);
     doc.dirty = true;
-    set_selection(ctx, start, start + len);
+    set_selection(ctx, start, start + len, pane);
 }
 
 /// Cambia la alineación de los párrafos tocados por la selección.
 /// Si ya tenían esa alineación, vuelven a la general.
-pub fn align_paragraphs(ctx: &Context, doc: &mut Document, align: Alignment) {
-    let (start, end) = selection(ctx, &doc.text);
+pub fn align_paragraphs(ctx: &Context, doc: &mut Document, align: Alignment, pane: usize) {
+    let (start, end) = selection(ctx, &doc.text, pane);
     let mut lines: Vec<String> = doc.text.split('\n').map(str::to_owned).collect();
 
     let mut pos = 0;
@@ -292,7 +292,7 @@ pub fn align_paragraphs(ctx: &Context, doc: &mut Document, align: Alignment) {
         - 1;
     doc.text = lines.join("\n");
     doc.dirty = true;
-    set_selection(ctx, cursor, cursor);
+    set_selection(ctx, cursor, cursor, pane);
 }
 
 fn draw_page_chrome(
@@ -416,23 +416,29 @@ fn draw_editable_band(
     }
 }
 
-/// Dibuja las hojas y el editor. Devuelve el número de páginas.
-pub fn show(ctx: &Context, doc: &mut Document, view: &mut ViewSettings) -> usize {
+/// Dibuja las hojas del documento dentro de un `Ui` (un panel de la vista
+/// dividida). Devuelve el número de páginas.
+pub fn show_in(
+    ui: &mut egui::Ui,
+    doc: &mut Document,
+    view: &mut ViewSettings,
+    pane: usize,
+) -> usize {
     let mut pages = 1;
+    let ctx = ui.ctx().clone();
     let show_subtitle = view.shows_subtitle();
     let show_footer = view.shows_footer();
 
+    let chapters_id = Id::new(("chapters_meta_store", pane));
     let mut chapters_store = ctx
-        .data(|d| d.get_temp::<HashMap<usize, ChapterMeta>>(Id::new("chapters_meta_store")))
+        .data(|d| d.get_temp::<HashMap<usize, ChapterMeta>>(chapters_id))
         .unwrap_or_default();
 
     let workspace_bg = color(view.theme.editor);
+    ui.painter().rect_filled(ui.max_rect(), 0.0, workspace_bg);
+    ui.set_clip_rect(ui.clip_rect().intersect(ui.max_rect()));
 
-    egui::CentralPanel::default()
-        .frame(Frame::new().fill(workspace_bg))
-        .show(ctx, |ui| {
-            ui.painter().rect_filled(ui.max_rect(), 0.0, workspace_bg);
-
+    {
             // Ctrl + rueda del ratón: zoom manual (desactiva el ajuste automático).
             if ui.ui_contains_pointer() {
                 let delta = ui.input(|i| i.zoom_delta());
@@ -454,7 +460,10 @@ pub fn show(ctx: &Context, doc: &mut Document, view: &mut ViewSettings) -> usize
                 view.zoom = zoom_h.min(zoom_w).clamp(0.2, 3.0);
             }
 
-            egui::ScrollArea::both().auto_shrink(false).show(ui, |ui| {
+            egui::ScrollArea::both()
+                .id_salt(("editor_scroll", pane))
+                .auto_shrink(false)
+                .show(ui, |ui| {
                 let format = view.effective_format(&doc.format);
                 let m = Metrics::new(&format, view.zoom);
                 let (_, ink) = view.paper.colors();
@@ -534,7 +543,7 @@ pub fn show(ctx: &Context, doc: &mut Document, view: &mut ViewSettings) -> usize
                                 draw_editable_band(
                                     ui,
                                     zones.title_rect,
-                                    Id::new(("zone_title", chap_idx)),
+                                    Id::new(("zone_title", pane, chap_idx)),
                                     &mut entry.title,
                                     doc.format.header_align,
                                     title_font.clone(),
@@ -548,7 +557,7 @@ pub fn show(ctx: &Context, doc: &mut Document, view: &mut ViewSettings) -> usize
                                     draw_editable_band(
                                         ui,
                                         zones.subtitle_rect,
-                                        Id::new(("zone_subtitle", chap_idx)),
+                                        Id::new(("zone_subtitle", pane, chap_idx)),
                                         &mut entry.subtitle,
                                         doc.format.subtitle_align,
                                         subtitle_font.clone(),
@@ -562,7 +571,7 @@ pub fn show(ctx: &Context, doc: &mut Document, view: &mut ViewSettings) -> usize
                                 draw_editable_band(
                                     ui,
                                     zones.title_rect,
-                                    Id::new(("zone_title", page)),
+                                    Id::new(("zone_title", pane, page)),
                                     &mut doc.format.header,
                                     doc.format.header_align,
                                     title_font.clone(),
@@ -575,7 +584,7 @@ pub fn show(ctx: &Context, doc: &mut Document, view: &mut ViewSettings) -> usize
                                     draw_editable_band(
                                         ui,
                                         zones.subtitle_rect,
-                                        Id::new(("zone_subtitle", page)),
+                                        Id::new(("zone_subtitle", pane, page)),
                                         &mut doc.format.subtitle,
                                         doc.format.subtitle_align,
                                         subtitle_font.clone(),
@@ -605,7 +614,7 @@ pub fn show(ctx: &Context, doc: &mut Document, view: &mut ViewSettings) -> usize
                         ui.visuals_mut().text_cursor.stroke = Stroke::new(2.0_f32, ink);
                         ui.add(
                             TextEdit::multiline(&mut doc.text)
-                                .id(editor_id())
+                                .id(editor_id(pane))
                                 .frame(false)
                                 .margin(Margin::symmetric(PAD, PAD))
                                 .desired_width(m.text_w + 2.0 * pad)
@@ -623,8 +632,8 @@ pub fn show(ctx: &Context, doc: &mut Document, view: &mut ViewSettings) -> usize
                     response.request_focus();
                 }
             });
-        });
+    }
 
-    ctx.data_mut(|d| d.insert_temp(Id::new("chapters_meta_store"), chapters_store));
+    ctx.data_mut(|d| d.insert_temp(chapters_id, chapters_store));
     pages
 }

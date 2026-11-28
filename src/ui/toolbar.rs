@@ -7,7 +7,6 @@ use crate::{
 use eframe::egui::{
     self, Color32, Context, Frame, Margin, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, Vec2,
 };
-
 const WIDTH: f32 = 50.0;
 const BUTTON: f32 = 36.0;
 
@@ -112,4 +111,89 @@ fn draw_tower_icon(painter: &egui::Painter, center: Pos2, color: Color32) {
         vec![right, lower_right, lower, bottom],
         stroke,
     ));
+}
+
+#[derive(Clone, Copy)]
+enum PanelSide {
+    Left,
+    Right,
+}
+
+fn panel_button(ui: &mut egui::Ui, view: &mut ViewSettings, side: PanelSide) {
+    let theme = view.theme;
+    let visible = match side {
+        PanelSide::Left => view.show_workbench,
+        PanelSide::Right => view.show_panel,
+    };
+    let floating = match side {
+        PanelSide::Left => view.workbench_floating,
+        PanelSide::Right => view.panel_floating,
+    };
+
+    let (rect, resp) = ui.allocate_exact_size(Vec2::splat(BUTTON), Sense::click());
+    let hovered = resp.hovered();
+    let fill = if visible {
+        color(theme.active)
+    } else if hovered {
+        color(theme.active).gamma_multiply(0.5)
+    } else {
+        Color32::TRANSPARENT
+    };
+    if fill != Color32::TRANSPARENT {
+        ui.painter().rect_filled(rect, 8.0, fill);
+    }
+
+    let icon_color = if visible || hovered {
+        color(theme.text)
+    } else {
+        color(theme.muted)
+    };
+    let icon = Rect::from_center_size(rect.center(), Vec2::new(17.0, 15.0));
+    ui.painter().rect_stroke(
+        icon,
+        2.0,
+        Stroke::new(1.2_f32, icon_color),
+        StrokeKind::Inside,
+    );
+    let filled = match side {
+        PanelSide::Left => Rect::from_min_max(icon.min, Pos2::new(icon.center().x, icon.max.y)),
+        PanelSide::Right => Rect::from_min_max(Pos2::new(icon.center().x, icon.min.y), icon.max),
+    };
+    if visible {
+        ui.painter().rect_filled(filled.shrink(1.0), 1.0, icon_color);
+    }
+    if floating {
+        ui.painter().circle_filled(
+            Pos2::new(icon.right() - 1.0, icon.top() + 1.0),
+            2.5,
+            color(theme.accent),
+        );
+    }
+
+    if hovered {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    let tip = match side {
+        PanelSide::Left => "Panel izquierdo\nClic: mostrar / ocultar · Clic derecho: flotante",
+        PanelSide::Right => "Panel derecho\nClic: mostrar / ocultar · Clic derecho: flotante",
+    };
+    let resp = resp.on_hover_text(tip);
+    if resp.clicked() {
+        match side {
+            PanelSide::Left => view.show_workbench = !view.show_workbench,
+            PanelSide::Right => view.show_panel = !view.show_panel,
+        }
+    }
+    if resp.secondary_clicked() {
+        match side {
+            PanelSide::Left => {
+                view.workbench_floating = !view.workbench_floating;
+                view.show_workbench = true;
+            }
+            PanelSide::Right => {
+                view.panel_floating = !view.panel_floating;
+                view.show_panel = true;
+            }
+        }
+    }
 }

@@ -1,4 +1,8 @@
-use crate::{document::Document, settings::ViewSettings, theme::color};
+use crate::{
+    document::Document,
+    settings::{SplitLayout, ViewSettings},
+    theme::color,
+};
 use eframe::egui::{self, Context, Frame, Slider};
 
 pub fn show(ctx: &Context, doc: &Document, view: &mut ViewSettings, pages: usize) {
@@ -14,7 +18,7 @@ pub fn show(ctx: &Context, doc: &Document, view: &mut ViewSettings, pages: usize
                 ui.separator();
                 ui.label(doc.status.as_str());
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.add(
+                    let zoom_resp = ui.add(
                         Slider::new(&mut view.zoom, 0.5..=3.0)
                             .custom_formatter(|v, _| format!("{:.0} %", v * 100.0))
                             .custom_parser(|s| {
@@ -24,7 +28,20 @@ pub fn show(ctx: &Context, doc: &Document, view: &mut ViewSettings, pages: usize
                                     .map(|v| v / 100.0)
                             }),
                     );
+                    if zoom_resp.changed() {
+                        view.fit = false;
+                    }
                     ui.label("Zoom");
+                    ui.separator();
+                    egui::ComboBox::from_id_salt("split_layout")
+                        .selected_text(view.split.name())
+                        .width(170.0)
+                        .show_ui(ui, |ui| {
+                            for layout in SplitLayout::ALL {
+                                ui.selectable_value(&mut view.split, layout, layout.name());
+                            }
+                        });
+                    ui.label("Distribución");
                 });
             });
         });

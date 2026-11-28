@@ -61,6 +61,19 @@ pub fn open_and_focus_tab(
     if !view.open_tabs.contains(&tab) {
         view.open_tabs.push(tab);
     }
+    // La pestaña abierta se coloca en un panel: si ya está visible, ese panel
+    // recibe el foco; si hay un hueco en la distribución, se usa ese; si no,
+    // sustituye la página del panel enfocado.
+    let pane = if let Some(existing) = (0..4).find(|&p| view.pane_tabs[p] == Some(tab)) {
+        existing
+    } else {
+        let count = view.split.count().max(1);
+        (0..count)
+            .find(|&p| view.pane_tabs[p].is_none())
+            .unwrap_or_else(|| view.focused_pane.min(3))
+    };
+    view.focused_pane = pane;
+    view.set_pane_tab(pane, Some(tab));
 
     match section {
         WorkbenchSection::Story => {
@@ -133,36 +146,134 @@ pub fn show(
     view: &mut ViewSettings,
     actions: &mut Actions,
 ) {
+    if !view.show_workbench {
+        return;
+    }
     let state_id = Id::new("workspace_explorer_state");
-    let input_id = Id::new("workspace_rename_input");
     let mut state = ctx
         .data(|d| d.get_temp::<WorkspaceState>(state_id))
         .unwrap_or_default();
 
+    let theme = view.theme;
+    let mut switch_to = None;
+
+    if view.workbench_floating {
+        let bg = color(theme.panel);
+        let pos = view.workbench_pos;
+        egui::Window::new("Workbench")
+            .id(Id::new("workbench_window"))
+            .title_bar(false)
+            .resizable(false)
+            .movable(false)
+            .current_pos(pos)
+            .frame(
+                Frame::new()
+                    .fill(bg)
+                    .stroke(Stroke::new(1.0_f32, color(theme.border)))
+                    .corner_radius(6.0)
+                    .inner_margin(0.0),
+            )
+            .show(ctx, |ui| {
+                ui.set_width(245.0);
+                let (header, header_resp) = ui.allocate_exact_size(
+                    egui::vec2(ui.available_width(), 22.0),
+                    Sense::click_and_drag(),
+                );
+                ui.painter().text(
+                    egui::pos2(header.left() + 8.0, header.center().y),
+                    egui::Align2::LEFT_CENTER,
+                    "WORKBENCH",
+                    egui::FontId::proportional(11.0),
+                    color(theme.muted),
+                );
+                if header_resp.hovered() {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
+                }
+                if header_resp.drag_started() {
+                    view.workbench_dragging = true;
+                    if let Some(p) = ui.ctx().input(|i| i.pointer.interact_pos()) {
+                        view.workbench_grab = p - pos;
+                    }
+                }
+                if view.workbench_dragging {
+                    let (pointer, released) = ui
+                        .ctx()
+                        .input(|i| (i.pointer.interact_pos(), i.pointer.any_released()));
+                    if let Some(p) = pointer {
+                        view.workbench_pos = p - view.workbench_grab;
+                    }
+                    if released {
+                        view.workbench_dragging = false;
+                        if view.workbench_pos.x < 90.0 {
+                            view.workbench_floating = false;
+                        }
+                    }
+                }
+                Frame::new().inner_margin(8.0).show(ui, |ui| {
+                    switch_to = content(ui, doc, view, actions, &mut state);
+                });
+            });
+    } else {
+        egui::SidePanel::left("workspace")
+            .default_width(245.0)
+            .min_width(185.0)
+            .max_width(360.0)
+            .frame(Frame::new().fill(color(theme.panel)).inner_margin(8.0))
+            .show(ctx, |ui| {
+                ui.painter()
+                    .rect_filled(ui.max_rect(), 0.0, color(theme.panel));
+                // Barra superior transparente: al arrastrarla el panel se
+                // desacopla y pasa a flotar libremente.
+                let (header, header_resp) = ui.allocate_exact_size(
+                    egui::vec2(ui.available_width(), 20.0),
+                    Sense::click_and_drag(),
+                );
+                ui.painter().text(
+                    egui::pos2(header.left() + 5.0, header.center().y),
+                    egui::Align2::LEFT_CENTER,
+                    "WORKBENCH",
+                    egui::FontId::proportional(11.0),
+                    color(theme.muted),
+                );
+                if header_resp.hovered() {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
+                }
+                if header_resp.drag_started() {
+                    view.workbench_floating = true;
+                    view.workbench_dragging = true;
+                    if let Some(p) = ui.ctx().input(|i| i.pointer.interact_pos()) {
+                        view.workbench_grab = egui::vec2(70.0, 11.0);
+                        view.workbench_pos = p - view.workbench_grab;
+                    }
+                }
+                switch_to = content(ui, doc, view, actions, &mut state);
+            });
+    }
+
+    if let Some((target_sec, target_idx)) = switch_to {
+        save_current_into_view(doc, view);
+        open_and_focus_tab(target_sec, target_idx, doc, view);
+    }
+
+    ctx.data_mut(|d| d.insert_temp(state_id, state));
+}
+
+/// Contenido del explorador, compartido entre el panel acoplado y la ventana flotante.
+fn content(
+    ui: &mut egui::Ui,
+    doc: &mut Document,
+    view: &mut ViewSettings,
+    actions: &mut Actions,
+    state: &mut WorkspaceState,
+) -> Option<(WorkbenchSection, usize)> {
+    let input_id = Id::new("workspace_rename_input");
     let mut switch_to: Option<(WorkbenchSection, usize)> = None;
     let theme = view.theme;
 
-    egui::SidePanel::left("workspace")
-        .default_width(245.0)
-        .min_width(185.0)
-        .max_width(360.0)
-        .frame(Frame::new().fill(color(theme.panel)).inner_margin(8.0))
-        .show(ctx, |ui| {
-            ui.painter()
-                .rect_filled(ui.max_rect(), 0.0, color(theme.panel));
-
-            let header_resp = ui.label(
-                egui::RichText::new("WORKBENCH")
-                    .size(11.0)
-                    .strong()
-                    .color(color(theme.muted)),
-            );
-
-            ui.add_space(10.0);
-
-            let spine_x = header_resp.rect.left() + 5.0;
-            let spine_top_y = header_resp.rect.bottom() + 2.0;
-            let line_stroke = Stroke::new(1.0_f32, color(theme.border));
+    let spine_x = ui.max_rect().left() + 5.0;
+    let spine_top_y = ui.cursor().top() + 2.0;
+    let line_stroke = Stroke::new(1.0_f32, color(theme.border));
+    ui.add_space(4.0);
 
             // --- 1. STORY ---
             let mut story_row_center_y = 0.0;
@@ -481,11 +592,5 @@ pub fn show(
                 );
             }
 
-            if let Some((target_sec, target_idx)) = switch_to {
-                save_current_into_view(doc, view);
-                open_and_focus_tab(target_sec, target_idx, doc, view);
-            }
-        });
-
-    ctx.data_mut(|d| d.insert_temp(state_id, state));
+    switch_to
 }

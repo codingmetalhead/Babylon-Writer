@@ -1,4 +1,56 @@
-use crate::settings::Alignment;
+use crate::settings::{Alignment, SplitLayout};
+use eframe::egui::{self, Rect, Vec2};
+
+/// Divide un rectángulo en los paneles de la distribución elegida.
+pub fn split_rects(layout: SplitLayout, rect: Rect, gap: f32) -> Vec<Rect> {
+    let w = rect.width();
+    let h = rect.height();
+    let half_w = ((w - gap) * 0.5).max(1.0);
+    let half_h = ((h - gap) * 0.5).max(1.0);
+    match layout {
+        SplitLayout::Single => vec![rect],
+        SplitLayout::TwoVertical => vec![
+            Rect::from_min_size(rect.min, Vec2::new(half_w, h)),
+            Rect::from_min_size(
+                egui::pos2(rect.left() + half_w + gap, rect.top()),
+                Vec2::new(half_w, h),
+            ),
+        ],
+        SplitLayout::TwoHorizontal => vec![
+            Rect::from_min_size(rect.min, Vec2::new(w, half_h)),
+            Rect::from_min_size(
+                egui::pos2(rect.left(), rect.top() + half_h + gap),
+                Vec2::new(w, half_h),
+            ),
+        ],
+        SplitLayout::Three => vec![
+            Rect::from_min_size(rect.min, Vec2::new(half_w, h)),
+            Rect::from_min_size(
+                egui::pos2(rect.left() + half_w + gap, rect.top()),
+                Vec2::new(half_w, half_h),
+            ),
+            Rect::from_min_size(
+                egui::pos2(rect.left() + half_w + gap, rect.top() + half_h + gap),
+                Vec2::new(half_w, half_h),
+            ),
+        ],
+        SplitLayout::Four => vec![
+            Rect::from_min_size(rect.min, Vec2::new(half_w, half_h)),
+            Rect::from_min_size(
+                egui::pos2(rect.left() + half_w + gap, rect.top()),
+                Vec2::new(half_w, half_h),
+            ),
+            Rect::from_min_size(
+                egui::pos2(rect.left(), rect.top() + half_h + gap),
+                Vec2::new(half_w, half_h),
+            ),
+            Rect::from_min_size(
+                egui::pos2(rect.left() + half_w + gap, rect.top() + half_h + gap),
+                Vec2::new(half_w, half_h),
+            ),
+        ],
+    }
+}
 
 pub mod editor;
 pub mod layout;

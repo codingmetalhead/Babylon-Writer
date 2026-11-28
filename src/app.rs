@@ -3,8 +3,8 @@ use crate::{
     fonts,
     novel_format::{NovelProjectData, NOVEL_FORMAT_VERSION},
     settings::{
-        character_sheet_template, worldbuilding_template, ChapterItem, StartScreen, ViewMode,
-        ViewSettings, WorkbenchEntry, WorkbenchSection,
+        character_sheet_template, worldbuilding_template, ChapterItem, OpenTab, SplitLayout,
+        StartScreen, ViewMode, ViewSettings, WorkbenchEntry, WorkbenchSection,
     },
     ui::{self, splash::Splash, workspace::open_and_focus_tab, Actions},
     update::{self, ReleaseNotice},
@@ -157,8 +157,522 @@ impl NovelEditor {
         }
     }
 
-    fn create_new_chapter(&mut self) {
+    /// Título visible de una pestaña.
+    pub(crate) fn tab_title(&self, tab: OpenTab) -> String {
+        match tab.section {
+            WorkbenchSection::Story => self
+                .view
+                .chapters
+                .get(tab.index)
+                .map(|c| format!("📄 {}", c.display_name()))
+                .unwrap_or_else(|| format!("📄 Chapter {}", tab.index + 1)),
+            WorkbenchSection::Characters => self
+                .view
+                .characters
+                .get(tab.index)
+                .map(|c| format!("🪪 {}", c.display_name()))
+                .unwrap_or_else(|| format!("🪪 Character {}", tab.index + 1)),
+            WorkbenchSection::Worldbuilding => self
+                .view
+                .worldbuilding
+                .get(tab.index)
+                .map(|c| format!("🌍 {}", c.display_name()))
+                .unwrap_or_else(|| format!("🌍 World {}", tab.index + 1)),
+        }
+    }
+
+    /// Texto y título guardados en el proyecto para una pestaña.
+    fn item_parts(&self, tab: OpenTab) -> Option<(String, String)> {
+        match tab.section {
+            WorkbenchSection::Story => self
+                .view
+                .chapters
+                .get(tab.index)
+                .map(|i| (i.text.clone(), i.title.clone())),
+            WorkbenchSection::Characters => self
+                .view
+                .characters
+                .get(tab.index)
+                .map(|i| (i.text.clone(), i.title.clone())),
+            WorkbenchSection::Worldbuilding => self
+                .view
+                .worldbuilding
+                .get(tab.index)
+                .map(|i| (i.text.clone(), i.title.clone())),
+        }
+    }
+
+    /// Vuelca al proyecto el texto editado en un panel no enfocado.
+    fn store_item(&mut self, tab: OpenTab, text: String, title: String) {
+        let mut changed = false;
+        match tab.section {
+            WorkbenchSection::Story => {
+                if let Some(item) = self.view.chapters.get_mut(tab.index) {
+                    if item.text != text {
+                        item.text = text;
+                        changed = true;
+                    }
+                    if item.title != title {
+                        item.title = title;
+                        changed = true;
+                    }
+                }
+            }
+            WorkbenchSection::Characters => {
+                if let Some(item) = self.view.characters.get_mut(tab.index) {
+                    if item.text != text {
+                        item.text = text;
+                        changed = true;
+                    }
+                    if item.title != title {
+                        item.title = title;
+                        changed = true;
+                    }
+                }
+            }
+            WorkbenchSection::Worldbuilding => {
+                if let Some(item) = self.view.worldbuilding.get_mut(tab.index) {
+                    if item.text != text {
+                        item.text = text;
+                        changed = true;
+                    }
+                    if item.title != title {
+                        item.title = title;
+                        changed = true;
+                    }
+                }
+            }
+        }
+        if changed {
+            self.doc.dirty = true;
+        }
+    }
+
+    /// Lleva el foco a un panel y carga su pestaña en el documento activo.
+    fn focus_pane(&mut self, pane: usize) {
+        if pane == self.view.focused_pane || pane >= 4 {
+            return;
+        }
+        let Some(tab) = self.view.pane_tabs[pane] else {
+            return;
+        };
         self.save_active_item();
+        self.view.focused_pane = pane;
+        open_and_focus_tab(tab.section, tab.index, &mut self.doc, &mut self.view);
+    }
+
+    /// Cierra la pestaña de un panel (y la quita de la lista de abiertas).
+    fn close_pane_tab(&mut self, pane: usize, tab: OpenTab) {
+        self.view.pane_tabs[pane] = None;
+        for slot in self.view.pane_tabs.iter_mut() {
+            if *slot == Some(tab) {
+                *slot = None;
+            }
+        }
+        self.view.open_tabs.retain(|t| *t != tab);
+
+        if self.view.focused_pane == pane {
+            self.save_active_item();
+            let next = self
+                .view
+                .pane_tabs
+                .iter()
+                .enumerate()
+                .find_map(|(i, t)| t.map(|t| (i, t)));
+            if let Some((idx, t)) = next {
+                self.view.focused_pane = idx;
+                open_and_focus_tab(t.section, t.index, &mut self.doc, &mut self.view);
+            } else {
+                self.view.active_section = None;
+                self.view.active_index = None;
+                self.view.has_pages = false;
+                self.doc.text.clear();
+                self.doc.format.header.clear();
+            }
+        }
+    }
+
+    /// Dibuja la zona central: uno o varios paneles con su propia página.
+    fn show_editor_panes(&mut self, ctx: &egui::Context) {
+        self.view.sync_panes();
+        let bg = crate::theme::color(self.view.theme.editor);
+        let mut focused_pages = self.pages;
+
+        egui::CentralPanel::default()
+            .frame(egui::Frame::new().fill(bg))
+            .show(ctx, |ui| {
+                let rect = ui.max_rect();
+                let rects = ui::split_rects(self.view.split, rect, 5.0);
+
+                // Clic en cualquier punto de un panel: ese panel pasa a tener el foco.
+                if ctx.input(|i| i.pointer.any_pressed()) {
+                    if let Some(pos) = ctx.input(|i| i.pointer.interact_pos()) {
+                        if let Some(pane) = rects.iter().position(|r| r.contains(pos)) {
+                            self.focus_pane(pane);
+                        }
+                    }
+                }
+
+                let mut assign: Option<(usize, Option<OpenTab>)> = None;
+                let mut swap: Option<(usize, usize)> = None;
+                let mut close: Option<(usize, OpenTab)> = None;
+                let mut focus_after: Option<usize> = None;
+
+                // Pestaña arrastrada desde la barra superior: al soltarla se
+                // reparte la vista (si solo había un panel) o se coloca la
+                // página en el panel que esté bajo el cursor.
+                let dragged_tab =
+                    ctx.data(|d| d.get_temp::<OpenTab>(egui::Id::new("dragged_tab")));
+                let pointer_pos = ctx.input(|i| i.pointer.interact_pos());
+                let released = ctx.input(|i| i.pointer.any_released());
+
+                let mut drop_single: Option<(SplitLayout, usize)> = None;
+                let mut drop_pane: Option<usize> = None;
+                if dragged_tab.is_some() {
+                    if let Some(pos) = pointer_pos.filter(|p| rect.contains(*p)) {
+                        if self.view.split == SplitLayout::Single {
+                            let dx = (pos.x - rect.center().x).abs() / rect.width().max(1.0);
+                            let dy = (pos.y - rect.center().y).abs() / rect.height().max(1.0);
+                            let (layout, first) = if dy > dx {
+                                (SplitLayout::TwoHorizontal, pos.y < rect.center().y)
+                            } else {
+                                (SplitLayout::TwoVertical, pos.x < rect.center().x)
+                            };
+                            drop_single = Some((layout, if first { 0 } else { 1 }));
+                        } else if let Some(pane) = rects.iter().position(|r| r.contains(pos)) {
+                            drop_pane = Some(pane);
+                        }
+                    }
+                }
+
+                for (pane, pane_rect) in rects.iter().copied().enumerate() {
+                    let theme = self.view.theme;
+                    let focused = pane == self.view.focused_pane;
+                    let accent = crate::theme::color(theme.accent);
+                    let header_h = 24.0;
+                    let header = egui::Rect::from_min_size(
+                        pane_rect.min,
+                        egui::vec2(pane_rect.width(), header_h),
+                    );
+                    let body = egui::Rect::from_min_max(
+                        egui::pos2(pane_rect.left(), header.bottom()),
+                        pane_rect.max,
+                    )
+                    .shrink(1.0);
+
+                    let tab = self.view.pane_tabs[pane];
+                    let title = tab
+                        .map(|t| self.tab_title(t))
+                        .unwrap_or_else(|| "Sin página".to_owned());
+
+                    // Fondo y cabecera del panel.
+                    ui.painter()
+                        .rect_filled(pane_rect, 5.0, crate::theme::color(theme.editor));
+                    ui.painter().rect_filled(
+                        header,
+                        5.0,
+                        if focused {
+                            crate::theme::color(theme.active)
+                        } else {
+                            crate::theme::color(theme.tab_bar)
+                        },
+                    );
+                    if focused {
+                        ui.painter().rect_stroke(
+                            pane_rect.shrink(0.5),
+                            5.0,
+                            egui::Stroke::new(1.5_f32, accent),
+                            egui::StrokeKind::Inside,
+                        );
+                    }
+
+                    // Cabecera: clic para enfocar, arrastrar para intercambiar paneles.
+                    let header_resp = ui.interact(
+                        header,
+                        egui::Id::new(("pane_header", pane)),
+                        egui::Sense::click_and_drag(),
+                    );
+                    if header_resp.clicked() {
+                        focus_after = Some(pane);
+                    }
+                    if header_resp.drag_started() {
+                        ui.ctx()
+                            .data_mut(|d| d.insert_temp(egui::Id::new("pane_drag"), pane));
+                    }
+                    let dragging =
+                        ui.ctx().data(|d| d.get_temp::<usize>(egui::Id::new("pane_drag")));
+                    if header_resp.drag_stopped() {
+                        if let Some(src) = dragging {
+                            if let Some(pos) = ui.ctx().input(|i| i.pointer.interact_pos()) {
+                                if let Some(dst) =
+                                    rects.iter().position(|r| r.contains(pos))
+                                {
+                                    if src != dst {
+                                        swap = Some((src, dst));
+                                    }
+                                }
+                            }
+                        }
+                        ui.ctx()
+                            .data_mut(|d| d.remove::<usize>(egui::Id::new("pane_drag")));
+                    }
+                    if let Some(src) = dragging {
+                        if src != pane && header_resp.hovered() {
+                            ui.painter().rect_stroke(
+                                pane_rect.shrink(1.0),
+                                5.0,
+                                egui::Stroke::new(2.0_f32, accent),
+                                egui::StrokeKind::Inside,
+                            );
+                        }
+                    }
+
+                    ui.painter().text(
+                        egui::pos2(header.left() + 8.0, header.center().y),
+                        egui::Align2::LEFT_CENTER,
+                        &title,
+                        egui::FontId::proportional(11.5),
+                        if focused {
+                            crate::theme::color(theme.text)
+                        } else {
+                            crate::theme::color(theme.muted)
+                        },
+                    );
+
+                    // Cerrar pestaña del panel.
+                    if let Some(tab) = tab {
+                        let close_rect = egui::Rect::from_center_size(
+                            egui::pos2(header.right() - 13.0, header.center().y),
+                            egui::vec2(16.0, 16.0),
+                        );
+                        let close_resp = ui.interact(
+                            close_rect,
+                            egui::Id::new(("pane_close", pane)),
+                            egui::Sense::click(),
+                        );
+                        if close_resp.hovered() {
+                            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                        }
+                        ui.painter().text(
+                            close_rect.center(),
+                            egui::Align2::CENTER_CENTER,
+                            "×",
+                            egui::FontId::proportional(13.0),
+                            if close_resp.hovered() {
+                                crate::theme::color(theme.text)
+                            } else {
+                                crate::theme::color(theme.muted)
+                            },
+                        );
+                        if close_resp.clicked() {
+                            close = Some((pane, tab));
+                        }
+                    }
+
+                    // Menú para asignar cualquier pestaña abierta a este panel.
+                    let menu_rect = egui::Rect::from_center_size(
+                        egui::pos2(header.right() - 32.0, header.center().y),
+                        egui::vec2(16.0, 16.0),
+                    );
+                    ui.scope_builder(egui::UiBuilder::new().max_rect(menu_rect), |ui| {
+                        ui.spacing_mut().button_padding = egui::vec2(2.0, 0.0);
+                        ui.menu_button("⋮", |ui| {
+                            ui.set_min_width(180.0);
+                            for t in self.view.open_tabs.clone() {
+                                let selected = self.view.pane_tabs[pane] == Some(t);
+                                if ui.selectable_label(selected, self.tab_title(t)).clicked() {
+                                    assign = Some((pane, Some(t)));
+                                    ui.close_menu();
+                                }
+                            }
+                        });
+                    });
+
+                    // Cuerpo: el panel enfocado usa el documento global; los demás,
+                    // un documento temporal que se vuelca de nuevo al proyecto.
+                    if let Some(tab) = tab {
+                        let mut pane_view = self.view.clone();
+                        pane_view.active_section = Some(tab.section);
+                        pane_view.active_index = Some(tab.index);
+                        pane_view.zoom = if focused {
+                            self.view.zoom
+                        } else {
+                            self.view.pane_zoom[pane]
+                        };
+
+                        let pages = if focused {
+                            ui.scope_builder(
+                                egui::UiBuilder::new()
+                                    .max_rect(body)
+                                    .id_salt(("pane_body", pane)),
+                                |ui| ui::editor::show_in(ui, &mut self.doc, &mut pane_view, pane),
+                            )
+                            .inner
+                        } else {
+                            let (text, title) = self.item_parts(tab).unwrap_or_default();
+                            let mut temp = Document::new();
+                            temp.text = text;
+                            temp.format = self.doc.format.clone();
+                            temp.format.header = title;
+                            let pages = ui
+                                .scope_builder(
+                                    egui::UiBuilder::new()
+                                        .max_rect(body)
+                                        .id_salt(("pane_body", pane)),
+                                    |ui| ui::editor::show_in(ui, &mut temp, &mut pane_view, pane),
+                                )
+                                .inner;
+                            self.store_item(
+                                tab,
+                                temp.text.clone(),
+                                temp.format.header.clone(),
+                            );
+                            pages
+                        };
+
+                        self.view.pane_zoom[pane] = pane_view.zoom;
+                        if focused {
+                            self.view.zoom = pane_view.zoom;
+                            focused_pages = pages;
+                        }
+                    } else {
+                        ui.painter().text(
+                            body.center(),
+                            egui::Align2::CENTER_CENTER,
+                            "Sin página\nUsa ⋮ para asignar una pestaña",
+                            egui::FontId::proportional(12.0),
+                            crate::theme::color(theme.muted),
+                        );
+                    }
+                }
+
+                // Vista previa del destino mientras se arrastra una pestaña.
+                let drop_accent = crate::theme::color(self.view.theme.accent);
+                if let Some((layout, dragged_pane)) = drop_single {
+                    let preview = ui::split_rects(layout, rect, 5.0)[dragged_pane].shrink(1.0);
+                    ui.painter()
+                        .rect_filled(preview, 5.0, drop_accent.gamma_multiply(0.16));
+                    ui.painter().rect_stroke(
+                        preview,
+                        5.0,
+                        egui::Stroke::new(2.0_f32, drop_accent),
+                        egui::StrokeKind::Inside,
+                    );
+                } else if let Some(pane) = drop_pane {
+                    let preview = rects[pane].shrink(1.0);
+                    ui.painter()
+                        .rect_filled(preview, 5.0, drop_accent.gamma_multiply(0.12));
+                    ui.painter().rect_stroke(
+                        preview,
+                        5.0,
+                        egui::Stroke::new(2.0_f32, drop_accent),
+                        egui::StrokeKind::Inside,
+                    );
+                }
+
+                if released {
+                    if let Some(tab) = dragged_tab {
+                        self.save_active_item();
+                        if let Some((layout, dragged_pane)) = drop_single {
+                            let active = match (self.view.active_section, self.view.active_index) {
+                                (Some(section), Some(index)) => Some(OpenTab { section, index }),
+                                _ => None,
+                            };
+                            // La página que ya estaba abierta se conserva en el
+                            // otro lado; si la arrastrada era la activa, se usa
+                            // cualquier otra pestaña abierta.
+                            let other = if active != Some(tab) {
+                                active
+                            } else {
+                                self.view.open_tabs.iter().copied().find(|t| *t != tab)
+                            };
+                            if let Some(other) = other {
+                                self.view.split = layout;
+                                self.view.pane_tabs = [None; 4];
+                                self.view.pane_tabs[1 - dragged_pane] = Some(other);
+                                self.view.pane_tabs[dragged_pane] = Some(tab);
+                                self.view.focused_pane = dragged_pane;
+                                open_and_focus_tab(
+                                    tab.section,
+                                    tab.index,
+                                    &mut self.doc,
+                                    &mut self.view,
+                                );
+                            }
+                        } else if let Some(pane) = drop_pane {
+                            let src = (0..4).find(|&p| self.view.pane_tabs[p] == Some(tab));
+                            match src {
+                                Some(src) if src == pane => {}
+                                Some(src) => {
+                                    self.view.pane_tabs.swap(src, pane);
+                                    self.view.focused_pane = pane;
+                                    if let Some(t) = self.view.pane_tabs[pane] {
+                                        open_and_focus_tab(
+                                            t.section,
+                                            t.index,
+                                            &mut self.doc,
+                                            &mut self.view,
+                                        );
+                                    }
+                                }
+                                None => {
+                                    self.view.set_pane_tab(pane, Some(tab));
+                                    self.view.focused_pane = pane;
+                                    open_and_focus_tab(
+                                        tab.section,
+                                        tab.index,
+                                        &mut self.doc,
+                                        &mut self.view,
+                                    );
+                                }
+                            }
+                        }
+                        ui.ctx()
+                            .data_mut(|d| d.remove::<OpenTab>(egui::Id::new("dragged_tab")));
+                    }
+                }
+
+                // Acciones recogidas durante el dibujo.
+                if let Some((pane, tab)) = assign {
+                    if let Some(t) = tab {
+                        let active = match (self.view.active_section, self.view.active_index) {
+                            (Some(section), Some(index)) => Some(OpenTab { section, index }),
+                            _ => None,
+                        };
+                        self.view.set_pane_tab(pane, Some(t));
+                        if active == Some(t) && pane != self.view.focused_pane {
+                            // Mover la página activa al panel destino (no duplicar el documento).
+                            self.focus_pane(pane);
+                        } else if pane == self.view.focused_pane {
+                            self.save_active_item();
+                            open_and_focus_tab(t.section, t.index, &mut self.doc, &mut self.view);
+                        }
+                    } else {
+                        self.view.set_pane_tab(pane, None);
+                    }
+                }
+                if let Some((a, b)) = swap {
+                    self.view.swap_pane_tabs(a, b);
+                    let focused = self.view.focused_pane;
+                    if a == focused || b == focused {
+                        if let Some(t) = self.view.pane_tabs[focused] {
+                            self.save_active_item();
+                            open_and_focus_tab(t.section, t.index, &mut self.doc, &mut self.view);
+                        }
+                    }
+                }
+                if let Some((pane, tab)) = close {
+                    self.close_pane_tab(pane, tab);
+                }
+                if let Some(pane) = focus_after {
+                    self.focus_pane(pane);
+                }
+            });
+
+        self.pages = focused_pages;
+    }
+
+    fn create_new_chapter(&mut self) {        self.save_active_item();
 
         let num = self.view.chapters.len() + 1;
         self.view
@@ -311,7 +825,7 @@ impl eframe::App for NovelEditor {
                 self.view.view_mode = ViewMode::Workspace;
             }
         } else if self.view.has_pages {
-            self.pages = ui::editor::show(ctx, &mut self.doc, &mut self.view);
+            self.show_editor_panes(ctx);
             self.save_active_item();
         } else {
             self.pages = 0;
@@ -379,12 +893,12 @@ impl NovelEditor {
             self.view.zoom = (self.view.zoom + 0.1 * a.zoom_step as f32).clamp(0.5, 3.0);
         }
         if let Some(align) = a.align {
-            ui::editor::align_paragraphs(ctx, &mut self.doc, align);
+            ui::editor::align_paragraphs(ctx, &mut self.doc, align, self.view.focused_pane);
         }
         if let Some(insert) = a.insert {
             self.view.workspace_empty = false;
             self.view.has_pages = true;
-            ui::editor::insert(ctx, &mut self.doc, insert);
+            ui::editor::insert(ctx, &mut self.doc, insert, self.view.focused_pane);
         }
     }
 }

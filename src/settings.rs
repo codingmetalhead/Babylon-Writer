@@ -378,6 +378,7 @@ impl PageFormat {
 }
 
 /// Ajustes de pantalla (no cambian el documento).
+#[derive(Clone)]
 pub struct ViewSettings {
     pub theme: Palette,
     /// Vista activa: espacio de trabajo o torre 3D.
@@ -415,6 +416,18 @@ pub struct ViewSettings {
     pub active_section: Option<WorkbenchSection>,
     pub active_index: Option<usize>,
     pub open_tabs: Vec<OpenTab>,
+    // Paneles divididos: una pestaña por panel y el panel que tiene el foco.
+    pub split: SplitLayout,
+    pub focused_pane: usize,
+    pub pane_tabs: [Option<OpenTab>; 4],
+    /// Zoom recordado de cada panel (el panel enfocado usa `zoom`).
+    pub pane_zoom: [f32; 4],
+    // Panel izquierdo (workbench): visible y acoplado o flotante.
+    pub show_workbench: bool,
+    pub workbench_floating: bool,
+    pub workbench_pos: Pos2,
+    pub workbench_dragging: bool,
+    pub workbench_grab: Vec2,
 }
 
 impl ViewSettings {
@@ -450,6 +463,98 @@ impl ViewSettings {
             active_section: None,
             active_index: None,
             open_tabs: Vec::new(),
+            split: SplitLayout::Single,
+            focused_pane: 0,
+            pane_tabs: [None; 4],
+            pane_zoom: [1.0; 4],
+            show_workbench: true,
+            workbench_floating: false,
+            workbench_pos: pos2(70.0, 96.0),
+            workbench_dragging: false,
+            workbench_grab: vec2(70.0, 11.0),
+        }
+    }
+
+    /// Sincroniza las pestañas de los paneles con la pestaña activa y la
+    /// distribución elegida. Rellena paneles vacíos con pestañas abiertas.
+    pub fn sync_panes(&mut self) {
+        let count = self.split.count();
+        if self.focused_pane >= count {
+            self.focused_pane = count - 1;
+        }
+
+        // La pestaña activa siempre vive en el panel enfocado.
+        if let (Some(section), Some(index)) = (self.active_section, self.active_index) {
+            self.pane_tabs[self.focused_pane] = Some(OpenTab { section, index });
+        }
+
+        // Quita pestañas cerradas o duplicadas (se conserva la del panel enfocado).
+        let open = self.open_tabs.clone();
+        for pane in 0..4 {
+            if let Some(tab) = self.pane_tabs[pane] {
+                if !open.contains(&tab) {
+                    self.pane_tabs[pane] = None;
+                }
+            }
+        }
+        for pane in 0..4 {
+            let Some(tab) = self.pane_tabs[pane] else {
+                continue;
+            };
+            for other in 0..4 {
+                if other == pane || self.pane_tabs[other] != Some(tab) {
+                    continue;
+                }
+                // El panel enfocado conserva siempre su pestaña.
+                if other == self.focused_pane {
+                    self.pane_tabs[pane] = None;
+                } else {
+                    self.pane_tabs[other] = None;
+                }
+            }
+        }
+
+        // Rellena huecos con pestañas abiertas que aún no estén en otro panel.
+        for pane in 0..count {
+            if self.pane_tabs[pane].is_none() {
+                let free = self.open_tabs.iter().copied().find(|tab| {
+                    !self.pane_tabs.iter().flatten().any(|shown| shown == tab)
+                });
+                if let Some(tab) = free {
+                    self.pane_tabs[pane] = Some(tab);
+                }
+            }
+        }
+
+        for pane in count..4 {
+            self.pane_tabs[pane] = None;
+        }
+
+        if let Some(tab) = self.pane_tabs[self.focused_pane] {
+            self.active_section = Some(tab.section);
+            self.active_index = Some(tab.index);
+        }
+    }
+
+    /// Asigna una pestaña a un panel y la quita de cualquier otro panel.
+    pub fn set_pane_tab(&mut self, pane: usize, tab: Option<OpenTab>) {
+        if pane >= 4 {
+            return;
+        }
+        self.pane_tabs[pane] = tab;
+        if let Some(tab) = tab {
+            for other in 0..4 {
+                if other != pane && self.pane_tabs[other] == Some(tab) {
+                    self.pane_tabs[other] = None;
+                }
+            }
+        }
+    }
+
+    /// Intercambia las pestañas de dos paneles.
+    pub fn swap_pane_tabs(&mut self, a: usize, b: usize) {
+        if a < 4 && b < 4 && a != b {
+            self.pane_tabs.swap(a, b);
         }
     }
 

@@ -2,7 +2,7 @@
 
 use crate::{
     app::NovelEditor,
-    settings::{OpenTab, WorkbenchSection},
+    settings::OpenTab,
     theme::color,
     ui::workspace::open_and_focus_tab,
 };
@@ -10,26 +10,7 @@ use eframe::egui::{self, Align2, Color32, Frame, Margin, Stroke};
 
 impl NovelEditor {
     fn tab_label(&self, tab: OpenTab) -> String {
-        match tab.section {
-            WorkbenchSection::Story => self
-                .view
-                .chapters
-                .get(tab.index)
-                .map(|c| format!("📄 {}", c.display_name()))
-                .unwrap_or_else(|| format!("📄 Chapter {}", tab.index + 1)),
-            WorkbenchSection::Characters => self
-                .view
-                .characters
-                .get(tab.index)
-                .map(|c| format!("🪪 {}", c.display_name()))
-                .unwrap_or_else(|| format!("🪪 Character {}", tab.index + 1)),
-            WorkbenchSection::Worldbuilding => self
-                .view
-                .worldbuilding
-                .get(tab.index)
-                .map(|c| format!("🌍 {}", c.display_name()))
-                .unwrap_or_else(|| format!("🌍 World {}", tab.index + 1)),
-        }
+        self.tab_title(tab)
     }
 
     pub(crate) fn show_tabs_bar(&mut self, ctx: &egui::Context) {
@@ -51,6 +32,13 @@ impl NovelEditor {
             .show(ctx, |ui| {
                 ui.painter()
                     .rect_filled(ui.max_rect(), 0.0, color(theme.tab_bar));
+                // Barra de scroll fina para la fila de pestañas.
+                ui.spacing_mut().scroll.bar_width = 4.0;
+                ui.spacing_mut().scroll.floating = true;
+                ui.spacing_mut().scroll.floating_width = 2.0;
+                ui.spacing_mut().scroll.bar_inner_margin = 0.0;
+                ui.spacing_mut().scroll.bar_outer_margin = 0.0;
+                ui.spacing_mut().scroll.handle_min_length = 12.0;
                 egui::ScrollArea::horizontal()
                     .auto_shrink([false, true])
                     .show(ui, |ui| {
@@ -68,8 +56,14 @@ impl NovelEditor {
                                 let tab_w = (galley.size().x + 34.0).clamp(90.0, 210.0);
                                 let (rect, resp) = ui.allocate_exact_size(
                                     egui::vec2(tab_w, 24.0),
-                                    egui::Sense::click(),
+                                    egui::Sense::click_and_drag(),
                                 );
+
+                                if resp.drag_started() {
+                                    ui.ctx().data_mut(|d| {
+                                        d.insert_temp(egui::Id::new("dragged_tab"), tab)
+                                    });
+                                }
 
                                 let fill = if is_active {
                                     color(theme.active)
@@ -132,6 +126,33 @@ impl NovelEditor {
                     });
             });
 
+        // Etiqueta fantasma que sigue al cursor mientras se arrastra una pestaña.
+        let dragged = ctx.data(|d| d.get_temp::<OpenTab>(egui::Id::new("dragged_tab")));
+        if let Some(tab) = dragged {
+            if let Some(pos) = ctx.input(|i| i.pointer.interact_pos()) {
+                let theme = self.view.theme;
+                let label = self.tab_label(tab);
+                egui::Area::new(egui::Id::new("tab_drag_ghost"))
+                    .order(egui::Order::Tooltip)
+                    .fixed_pos(pos + egui::vec2(14.0, 12.0))
+                    .interactable(false)
+                    .show(ctx, |ui| {
+                        egui::Frame::new()
+                            .fill(color(theme.active))
+                            .stroke(egui::Stroke::new(1.0_f32, color(theme.accent)))
+                            .corner_radius(4.0)
+                            .inner_margin(egui::Margin::symmetric(8, 4))
+                            .show(ui, |ui| {
+                                ui.label(
+                                    egui::RichText::new(label)
+                                        .size(12.0)
+                                        .color(color(theme.text)),
+                                );
+                            });
+                    });
+            }
+        }
+
         if let Some(tab) = select_tab {
             self.save_active_item();
             open_and_focus_tab(tab.section, tab.index, &mut self.doc, &mut self.view);
@@ -140,11 +161,25 @@ impl NovelEditor {
         if let Some(pos) = close_tab_pos {
             self.save_active_item();
             let closed = self.view.open_tabs.remove(pos);
+            for slot in self.view.pane_tabs.iter_mut() {
+                if *slot == Some(closed) {
+                    *slot = None;
+                }
+            }
             let was_active = self.view.active_section == Some(closed.section)
                 && self.view.active_index == Some(closed.index);
 
             if was_active {
-                if let Some(next_tab) = self
+                let other_pane = self
+                    .view
+                    .pane_tabs
+                    .iter()
+                    .enumerate()
+                    .find_map(|(i, t)| t.as_ref().map(|tab| (i, *tab)));
+                if let Some((pane, tab)) = other_pane {
+                    self.view.focused_pane = pane;
+                    open_and_focus_tab(tab.section, tab.index, &mut self.doc, &mut self.view);
+                } else if let Some(next_tab) = self
                     .view
                     .open_tabs
                     .get(pos.min(self.view.open_tabs.len().saturating_sub(1)))

@@ -13,7 +13,7 @@ use crate::{
 use eframe::egui::{
     self, Align2, Color32, Context, FontId, Id, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, Vec2,
 };
-use std::f32::consts::{PI, TAU};
+use std::f32::consts::PI;
 
 // --- Constantes de la escena ------------------------------------------------
 
@@ -21,13 +21,11 @@ use std::f32::consts::{PI, TAU};
 const PAPER_W: f32 = 2.35;
 const PAPER_H: f32 = 3.15;
 /// Separación vertical entre papeles de una misma columna.
-const STACK_STEP: f32 = 3.55;
-/// Giro en espiral de cada papel respecto al anterior.
-const SPIRAL: f32 = 0.30;
-/// Radio de la columna que forma cada sección.
-const STRAND_RADIUS: f32 = 9.5;
-/// Pequeño desfase vertical entre secciones para que no coincidan en altura.
-const SECTION_STAGGER: f32 = 0.9;
+const STACK_STEP: f32 = 4.0;
+/// Distancia horizontal entre las tres columnas de secciones.
+const COLUMN_SPACING: f32 = 4.6;
+/// Profundidad de cada columna (solo para dar paralaje, sin solaparse).
+const COLUMN_DEPTH: f32 = 1.1;
 /// Fondo del espacio (blanco cálido).
 const BG: Color32 = Color32::from_rgb(250, 249, 247);
 const FOV_Y: f32 = 60.0 * PI / 180.0;
@@ -149,21 +147,21 @@ struct Paper<'a> {
     text: &'a str,
 }
 
-fn section_angle(section: WorkbenchSection) -> f32 {
-    // Las tres columnas miran de frente: centro, izquierda y derecha.
-    let base = PI * 0.5;
+/// Columna horizontal de cada sección: centro, izquierda y derecha.
+fn section_x(section: WorkbenchSection) -> f32 {
     match section {
-        WorkbenchSection::Story => base,
-        WorkbenchSection::Characters => base + TAU / 3.0,
-        WorkbenchSection::Worldbuilding => base + 2.0 * TAU / 3.0,
+        WorkbenchSection::Story => 0.0,
+        WorkbenchSection::Characters => -COLUMN_SPACING,
+        WorkbenchSection::Worldbuilding => COLUMN_SPACING,
     }
 }
 
-fn section_ordinal(section: WorkbenchSection) -> usize {
+/// Profundidad de cada columna. El centro va un poco por delante.
+fn section_depth(section: WorkbenchSection) -> f32 {
     match section {
-        WorkbenchSection::Story => 0,
-        WorkbenchSection::Characters => 1,
-        WorkbenchSection::Worldbuilding => 2,
+        WorkbenchSection::Story => COLUMN_DEPTH,
+        WorkbenchSection::Characters => 0.0,
+        WorkbenchSection::Worldbuilding => COLUMN_DEPTH * 2.0,
     }
 }
 
@@ -188,8 +186,8 @@ fn add_strand<'a>(
     view: &'a ViewSettings,
     section: WorkbenchSection,
 ) {
-    let base = section_angle(section);
-    let stagger = section_ordinal(section) as f32 * SECTION_STAGGER;
+    let x = section_x(section);
+    let z = section_depth(section);
     let count = match section {
         WorkbenchSection::Story => view.chapters.len(),
         WorkbenchSection::Characters => view.characters.len(),
@@ -210,16 +208,10 @@ fn add_strand<'a>(
                 view.worldbuilding[index].text.as_str(),
             ),
         };
-        let angle = base + index as f32 * SPIRAL;
-        let radius = STRAND_RADIUS + index as f32 * 0.03;
         papers.push(Paper {
             section,
             index,
-            center: Vec3::new(
-                angle.cos() * radius,
-                -(index as f32) * STACK_STEP - stagger,
-                angle.sin() * radius,
-            ),
+            center: Vec3::new(x, -(index as f32) * STACK_STEP, z),
             title,
             text,
         });
