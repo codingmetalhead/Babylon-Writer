@@ -6,8 +6,6 @@
 
 > **Babylon** *(Pre-Alpha)* — Un editor de texto ambicioso para hacer *worldbuilding* y creación de historias complejas, organización y visualización del mundo mediante una torre de Babilonia hecha desde sus cimientos con hojas de papel que tú mismo escribes.
 
-**Descripción corta:** Editor de novelas ligeras y *worldbuilding* en Rust con vista de página, pestañas de proyecto y formato `.novel`.
-
 Desarrollado en **Rust** con `eframe` / `egui`, **Babylon** está pensado para escribir novelas ligeras y estructurar proyectos de largo aliento en un espacio de trabajo organizado por **Story**, **Characters** y **Worldbuilding**, con pestañas abiertas, vista de hoja ajustable y exportación limpia.
 
 ## Características principales
