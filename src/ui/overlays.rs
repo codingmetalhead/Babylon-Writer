@@ -7,17 +7,16 @@ use crate::{
 };
 use eframe::egui::{self, Align2, Context, Frame, Id, Margin, Order, Stroke};
 
-pub fn empty_project(ctx: &Context, theme: &Palette) {
+pub fn empty_project(ctx: &Context, theme: &Palette, view: &ViewSettings) {
+    let tr = view.language.tr();
     egui::CentralPanel::default()
         .frame(Frame::new().fill(color(theme.background)))
         .show(ctx, |ui| {
             ui.centered_and_justified(|ui| {
                 ui.label(
-                    egui::RichText::new(
-                        "Proyecto en blanco — usa '+' en story, characters o worldbuilding",
-                    )
-                    .size(14.0)
-                    .color(color(theme.muted)),
+                    egui::RichText::new(tr.empty_project_hint)
+                        .size(14.0)
+                        .color(color(theme.muted)),
                 );
             });
         });
@@ -25,6 +24,7 @@ pub fn empty_project(ctx: &Context, theme: &Palette) {
 
 pub fn exit_focus(ctx: &Context, view: &mut ViewSettings) {
     let theme = view.theme;
+    let tr = view.language.tr();
     egui::Window::new("salir_concentracion")
         .title_bar(false)
         .resizable(false)
@@ -37,7 +37,7 @@ pub fn exit_focus(ctx: &Context, view: &mut ViewSettings) {
                 .inner_margin(Margin::symmetric(10, 6)),
         )
         .show(ctx, |ui| {
-            if ui.button("Salir de concentración (Esc)").clicked() {
+            if ui.button(tr.exit_focus_btn).clicked() {
                 view.focus_mode = false;
             }
         });
@@ -56,6 +56,8 @@ pub fn update_banner(
         return;
     };
     let theme = view.theme;
+    let tr = view.language.tr();
+    let msg = tr.update_available.replace("{}", &info.version);
     let mut dismiss = false;
     egui::Area::new(Id::new("update_banner"))
         .anchor(Align2::CENTER_TOP, [0.0, 12.0])
@@ -68,16 +70,13 @@ pub fn update_banner(
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
                         ui.label(
-                            egui::RichText::new(format!(
-                                "Nueva versión {} disponible",
-                                info.version
-                            ))
-                            .color(color(theme.text)),
+                            egui::RichText::new(msg)
+                                .color(color(theme.text)),
                         );
-                        if ui.button("Descargar").clicked() {
+                        if ui.button(tr.update_download).clicked() {
                             update::open_url(&info.html_url);
                         }
-                        if ui.button("Ignorar").clicked() {
+                        if ui.button(tr.update_ignore).clicked() {
                             view.ignored_update = Some(info.version.clone());
                             let _ = view.save_preferences();
                             dismiss = true;

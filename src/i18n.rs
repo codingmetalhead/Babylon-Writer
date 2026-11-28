@@ -1,5 +1,5 @@
 use crate::{
-    settings::{Alignment, WorkbenchSection},
+    settings::{Alignment, SplitLayout, VAlign, WorkbenchSection},
     ui::Insert,
 };
 use serde::{Deserialize, Serialize};
@@ -14,6 +14,8 @@ pub enum Language {
 
 impl Language {
     pub const ALL: [Language; 3] = [Self::Spanish, Self::English, Self::Portuguese];
+
+    pub const APP_NAME: &'static str = "Babylon";
 
     pub fn name(self) -> &'static str {
         match self {
@@ -39,6 +41,44 @@ impl Language {
             (Language::Portuguese, Alignment::Center) => "Centro",
             (Language::Portuguese, Alignment::Right) => "Direita",
             (Language::Portuguese, Alignment::Justify) => "Justificado",
+        }
+    }
+
+    pub fn valign_name(self, valign: VAlign) -> &'static str {
+        match (self, valign) {
+            (Language::Spanish, VAlign::Top) => "Arriba",
+            (Language::Spanish, VAlign::Middle) => "Centro",
+            (Language::Spanish, VAlign::Bottom) => "Abajo",
+
+            (Language::English, VAlign::Top) => "Top",
+            (Language::English, VAlign::Middle) => "Middle",
+            (Language::English, VAlign::Bottom) => "Bottom",
+
+            (Language::Portuguese, VAlign::Top) => "Topo",
+            (Language::Portuguese, VAlign::Middle) => "Centro",
+            (Language::Portuguese, VAlign::Bottom) => "Base",
+        }
+    }
+
+    pub fn split_name(self, split: SplitLayout) -> &'static str {
+        match (self, split) {
+            (Language::Spanish, SplitLayout::Single) => "Simple",
+            (Language::Spanish, SplitLayout::TwoVertical) => "Doble (lado a lado)",
+            (Language::Spanish, SplitLayout::TwoHorizontal) => "Doble (arriba / abajo)",
+            (Language::Spanish, SplitLayout::Three) => "Triple",
+            (Language::Spanish, SplitLayout::Four) => "Cuádruple",
+
+            (Language::English, SplitLayout::Single) => "Single",
+            (Language::English, SplitLayout::TwoVertical) => "Split (side by side)",
+            (Language::English, SplitLayout::TwoHorizontal) => "Split (top / bottom)",
+            (Language::English, SplitLayout::Three) => "Triple",
+            (Language::English, SplitLayout::Four) => "Quad",
+
+            (Language::Portuguese, SplitLayout::Single) => "Simples",
+            (Language::Portuguese, SplitLayout::TwoVertical) => "Duplo (lado a lado)",
+            (Language::Portuguese, SplitLayout::TwoHorizontal) => "Duplo (cima / baixo)",
+            (Language::Portuguese, SplitLayout::Three) => "Triplo",
+            (Language::Portuguese, SplitLayout::Four) => "Quádruplo",
         }
     }
 
@@ -72,10 +112,10 @@ impl Language {
 
     pub fn tower_section_name(self, section: WorkbenchSection) -> &'static str {
         match (self, section) {
-            (Language::Spanish, WorkbenchSection::Story) => "Story",
-            (Language::Spanish, WorkbenchSection::Characters) => "Characters",
+            (Language::Spanish, WorkbenchSection::Story) => "Historia",
+            (Language::Spanish, WorkbenchSection::Characters) => "Personajes",
             (Language::Spanish, WorkbenchSection::Worldbuilding) => "Worldbuilding",
-            (Language::Spanish, WorkbenchSection::Resources) => "Resources",
+            (Language::Spanish, WorkbenchSection::Resources) => "Recursos",
 
             (Language::English, WorkbenchSection::Story) => "Story",
             (Language::English, WorkbenchSection::Characters) => "Characters",
@@ -89,9 +129,80 @@ impl Language {
         }
     }
 
+    pub fn character_sheet_template(self, index: usize) -> String {
+        match self {
+            Language::Spanish => format!(
+                "FICHA DE PERSONAJE #{index}\n\n\
+                 Nombre completo:\n\
+                 Alias / Apodo:\n\
+                 Edad / Rol:\n\
+                 Afiliación:\n\n\
+                 Apariencia:\n\n\n\
+                 Personalidad:\n\n\n\
+                 Habilidades / Fortalezas:\n\n\n\
+                 Debilidades / Conflictos:\n\n\n\
+                 Trasfondo / Notas:\n"
+            ),
+            Language::English => format!(
+                "CHARACTER SHEET #{index}\n\n\
+                 Full name:\n\
+                 Alias / Nickname:\n\
+                 Age / Role:\n\
+                 Affiliation:\n\n\
+                 Appearance:\n\n\n\
+                 Personality:\n\n\n\
+                 Abilities / Strengths:\n\n\n\
+                 Weaknesses / Conflicts:\n\n\n\
+                 Background / Notes:\n"
+            ),
+            Language::Portuguese => format!(
+                "FICHA DE PERSONAGEM #{index}\n\n\
+                 Nome completo:\n\
+                 Apelido / Alcunha:\n\
+                 Idade / Papel:\n\
+                 Afiliação:\n\n\
+                 Aparência:\n\n\n\
+                 Personalidade:\n\n\n\
+                 Habilidades / Pontos fortes:\n\n\n\
+                 Fraquezas / Conflitos:\n\n\n\
+                 Histórico / Notas:\n"
+            ),
+        }
+    }
+
+    pub fn worldbuilding_template(self, index: usize) -> String {
+        match self {
+            Language::Spanish => format!(
+                "ENTRADA DE WORLDBUILDING #{index}\n\n\
+                 Tipo (Lugar / Facción / Sistema / Objeto):\n\
+                 Región / Ubicación:\n\n\
+                 Resumen:\n\n\n\
+                 Reglas o características clave:\n\n\n\
+                 Historia / Conexiones con la trama:\n"
+            ),
+            Language::English => format!(
+                "WORLDBUILDING ENTRY #{index}\n\n\
+                 Type (Place / Faction / System / Artifact):\n\
+                 Region / Location:\n\n\
+                 Summary:\n\n\n\
+                 Key rules or traits:\n\n\n\
+                 History / Plot connections:\n"
+            ),
+            Language::Portuguese => format!(
+                "ENTRADA DE WORLDBUILDING #{index}\n\n\
+                 Tipo (Lugar / Facção / Sistema / Artefato):\n\
+                 Região / Localização:\n\n\
+                 Resumo:\n\n\n\
+                 Regras ou características principais:\n\n\n\
+                 História / Conexões com o enredo:\n"
+            ),
+        }
+    }
+
     pub fn tr(self) -> Translations {
         match self {
             Language::Spanish => Translations {
+                app_title: Self::APP_NAME,
                 // Menú
                 menu_file: "Archivo",
                 menu_new: "Nuevo",
@@ -179,11 +290,26 @@ impl Language {
                 tower_paper_label: "papel",
                 tower_open_editor: "Abrir en el editor",
                 tower_overview_btn: "Vista general",
+                // Editor hints y menú contextual
+                editor_character_title_hint: "Nombre del personaje…",
+                editor_world_title_hint: "Nombre de la entrada…",
+                editor_title_hint: "Título…",
+                editor_subtitle_hint: "Descripción o subtítulo…",
+                ctx_copy: "Copiar",
+                ctx_paste: "Pegar",
+                ctx_insert_resource: "Insertar recurso",
+                // Overlays y avisos
+                empty_project_hint:
+                    "Proyecto en blanco — usa '+' en story, characters o worldbuilding",
+                exit_focus_btn: "Salir de concentración (Esc)",
+                update_available: "Nueva versión {} disponible",
+                update_download: "Descargar",
+                update_ignore: "Ignorar",
                 // Pantalla de inicio
                 start_win_home: "Estudio de Proyectos",
                 start_win_template: "Elegir Plantilla",
                 start_win_name: "Nuevo Proyecto",
-                start_kicker: "BABYLON · SCRIVENER WORKSPACE",
+                start_kicker: "BABYLON · NOVEL STUDIO",
                 start_heading: "Proyectos y Manuscritos",
                 start_recents_title: "PROYECTOS RECIENTES",
                 start_open_file: "Abrir archivo…",
@@ -226,6 +352,7 @@ impl Language {
                 default_region: "Región / Facción",
             },
             Language::English => Translations {
+                app_title: Self::APP_NAME,
                 // Menu
                 menu_file: "File",
                 menu_new: "New",
@@ -297,7 +424,7 @@ impl Language {
                 hf_subtitle: "Subtitle / description",
                 hf_footer: "Footer",
                 hf_first_page: "Show on first page",
-                hf_placeholders: "Placeholders: {pagina} {total} {titulo}",
+                hf_placeholders: "Placeholders: {page} {total} {title}",
                 // Statistics section
                 stats_pages: "Pages:",
                 stats_words: "Words:",
@@ -313,11 +440,26 @@ impl Language {
                 tower_paper_label: "paper",
                 tower_open_editor: "Open in editor",
                 tower_overview_btn: "Overview",
+                // Editor hints and context menu
+                editor_character_title_hint: "Character name…",
+                editor_world_title_hint: "Entry name…",
+                editor_title_hint: "Title…",
+                editor_subtitle_hint: "Description or subtitle…",
+                ctx_copy: "Copy",
+                ctx_paste: "Paste",
+                ctx_insert_resource: "Insert resource",
+                // Overlays and notices
+                empty_project_hint:
+                    "Blank project — use '+' in story, characters, or worldbuilding",
+                exit_focus_btn: "Exit focus mode (Esc)",
+                update_available: "New version {} available",
+                update_download: "Download",
+                update_ignore: "Ignore",
                 // Start screen
                 start_win_home: "Project Studio",
                 start_win_template: "Choose Template",
                 start_win_name: "New Project",
-                start_kicker: "BABYLON · SCRIVENER WORKSPACE",
+                start_kicker: "BABYLON · NOVEL STUDIO",
                 start_heading: "Projects & Manuscripts",
                 start_recents_title: "RECENT PROJECTS",
                 start_open_file: "Open file…",
@@ -360,6 +502,7 @@ impl Language {
                 default_region: "Region / Faction",
             },
             Language::Portuguese => Translations {
+                app_title: Self::APP_NAME,
                 // Menu
                 menu_file: "Arquivo",
                 menu_new: "Novo",
@@ -398,10 +541,10 @@ impl Language {
                 color_text: "Texto",
                 color_muted: "Texto secundário",
                 // Workbench
-                wb_story: "história",
-                wb_characters: "personagens",
+                wb_story: "story",
+                wb_characters: "characters",
                 wb_worldbuilding: "worldbuilding",
-                wb_resources: "recursos",
+                wb_resources: "resources",
                 wb_rename: "Renomear",
                 wb_delete: "Excluir",
                 // Painel de formatação
@@ -447,11 +590,26 @@ impl Language {
                 tower_paper_label: "papel",
                 tower_open_editor: "Abrir no editor",
                 tower_overview_btn: "Visão geral",
+                // Editor hints e menu de contexto
+                editor_character_title_hint: "Nome do personagem…",
+                editor_world_title_hint: "Nome da entrada…",
+                editor_title_hint: "Título…",
+                editor_subtitle_hint: "Descrição ou subtítulo…",
+                ctx_copy: "Copiar",
+                ctx_paste: "Colar",
+                ctx_insert_resource: "Inserir recurso",
+                // Overlays e avisos
+                empty_project_hint:
+                    "Projeto em branco — use '+' em story, characters ou worldbuilding",
+                exit_focus_btn: "Sair do modo foco (Esc)",
+                update_available: "Nova versão {} disponível",
+                update_download: "Baixar",
+                update_ignore: "Ignorar",
                 // Tela inicial
                 start_win_home: "Estúdio de Projetos",
                 start_win_template: "Escolher Modelo",
                 start_win_name: "Novo Projeto",
-                start_kicker: "BABYLON · SCRIVENER WORKSPACE",
+                start_kicker: "BABYLON · NOVEL STUDIO",
                 start_heading: "Projetos e Manuscritos",
                 start_recents_title: "PROJETOS RECENTES",
                 start_open_file: "Abrir arquivo…",
@@ -498,6 +656,7 @@ impl Language {
 }
 
 pub struct Translations {
+    pub app_title: &'static str,
     // Menu
     pub menu_file: &'static str,
     pub menu_new: &'static str,
@@ -584,6 +743,20 @@ pub struct Translations {
     pub tower_paper_label: &'static str,
     pub tower_open_editor: &'static str,
     pub tower_overview_btn: &'static str,
+    // Editor hints and context menu
+    pub editor_character_title_hint: &'static str,
+    pub editor_world_title_hint: &'static str,
+    pub editor_title_hint: &'static str,
+    pub editor_subtitle_hint: &'static str,
+    pub ctx_copy: &'static str,
+    pub ctx_paste: &'static str,
+    pub ctx_insert_resource: &'static str,
+    // Overlays and notices
+    pub empty_project_hint: &'static str,
+    pub exit_focus_btn: &'static str,
+    pub update_available: &'static str,
+    pub update_download: &'static str,
+    pub update_ignore: &'static str,
     // Start screen
     pub start_win_home: &'static str,
     pub start_win_template: &'static str,

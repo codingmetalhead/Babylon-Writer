@@ -318,6 +318,7 @@ impl NovelEditor {
     fn show_editor_panes(&mut self, ctx: &egui::Context) {
         self.view.sync_panes();
         let bg = crate::theme::color(self.view.theme.editor);
+        let tr = self.view.language.tr();
         let mut focused_pages = self.pages;
         let mut hovered_pane: Option<usize> = None;
 
@@ -387,7 +388,7 @@ impl NovelEditor {
                     let tab = self.view.pane_tabs[pane];
                     let title = tab
                         .map(|t| self.tab_title(t))
-                        .unwrap_or_else(|| "Sin página".to_owned());
+                        .unwrap_or_else(|| tr.start_recent_fallback.to_owned());
 
                     ui.painter()
                         .rect_filled(pane_rect, 5.0, crate::theme::color(theme.editor));
@@ -557,7 +558,7 @@ impl NovelEditor {
                         ui.painter().text(
                             body.center(),
                             egui::Align2::CENTER_CENTER,
-                            "Sin página\nUsa ⋮ para asignar una pestaña",
+                            tr.empty_project_hint,
                             egui::FontId::proportional(12.0),
                             crate::theme::color(theme.muted),
                         );
@@ -714,7 +715,7 @@ impl NovelEditor {
         self.save_active_item();
 
         let num = self.view.characters.len() + 1;
-        let template = character_sheet_template(num);
+        let template = character_sheet_template(num, self.view.language);
         self.view.characters.push(WorkbenchEntry::new(
             num,
             "Character",
@@ -737,7 +738,7 @@ impl NovelEditor {
         self.save_active_item();
 
         let num = self.view.worldbuilding.len() + 1;
-        let template = worldbuilding_template(num);
+        let template = worldbuilding_template(num, self.view.language);
         self.view
             .worldbuilding
             .push(WorkbenchEntry::new(num, "World", String::new(), template));
@@ -797,12 +798,11 @@ impl eframe::App for NovelEditor {
         }
 
         self.poll_update();
+        let app_title = self.view.language.tr().app_title;
 
         if self.view.start_screen != StartScreen::Editor {
             self.show_start_window(ctx);
-            ctx.send_viewport_cmd(egui::ViewportCommand::Title(
-                "Editor de Novelas Ligeras".to_owned(),
-            ));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Title(app_title.to_owned()));
             ui::overlays::update_banner(ctx, &mut self.view, &mut self.pending_update);
             return;
         }
@@ -847,7 +847,7 @@ impl eframe::App for NovelEditor {
             self.save_active_item();
         } else {
             self.pages = 0;
-            ui::overlays::empty_project(ctx, &self.view.theme);
+            ui::overlays::empty_project(ctx, &self.view.theme, &self.view);
         }
 
         if self.view.focus_mode {
@@ -857,7 +857,13 @@ impl eframe::App for NovelEditor {
         ui::preferences::show(ctx, &mut self.view);
         ui::overlays::update_banner(ctx, &mut self.view, &mut self.pending_update);
 
-        ctx.send_viewport_cmd(egui::ViewportCommand::Title(self.doc.window_title()));
+        let doc_title = self.doc.title();
+        let window_title = if doc_title.trim().is_empty() {
+            app_title.to_owned()
+        } else {
+            format!("{app_title} — {doc_title}")
+        };
+        ctx.send_viewport_cmd(egui::ViewportCommand::Title(window_title));
     }
 }
 

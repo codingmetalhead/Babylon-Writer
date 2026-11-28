@@ -60,14 +60,8 @@ impl SplitLayout {
         }
     }
 
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Single => "Simple",
-            Self::TwoVertical => "Doble (lado a lado)",
-            Self::TwoHorizontal => "Doble (arriba / abajo)",
-            Self::Three => "Triple",
-            Self::Four => "Cuádruple",
-        }
+    pub fn name(self, lang: Language) -> &'static str {
+        lang.split_name(self)
     }
 }
 
@@ -201,30 +195,12 @@ impl WorkbenchEntry {
     }
 }
 
-pub fn character_sheet_template(index: usize) -> String {
-    format!(
-        "CHARACTER SHEET #{index}\n\n\
-         Nombre completo:\n\
-         Alias / Apodo:\n\
-         Edad / Rol:\n\
-         Afiliación:\n\n\
-         Apariencia:\n\n\n\
-         Personalidad:\n\n\n\
-         Habilidades / Fortalezas:\n\n\n\
-         Debilidades / Conflictos:\n\n\n\
-         Trasfondo / Notas:\n"
-    )
+pub fn character_sheet_template(index: usize, lang: Language) -> String {
+    lang.character_sheet_template(index)
 }
 
-pub fn worldbuilding_template(index: usize) -> String {
-    format!(
-        "WORLDBUILDING ENTRY #{index}\n\n\
-         Tipo (Lugar / Facción / Sistema / Objeto):\n\
-         Región / Ubicación:\n\n\
-         Resumen:\n\n\n\
-         Reglas o características clave:\n\n\n\
-         Historia / Conexiones con la trama:\n"
-    )
+pub fn worldbuilding_template(index: usize, lang: Language) -> String {
+    lang.worldbuilding_template(index)
 }
 
 #[derive(Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -238,13 +214,8 @@ pub enum Alignment {
 impl Alignment {
     pub const ALL: [Alignment; 4] = [Self::Left, Self::Center, Self::Right, Self::Justify];
 
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Left => "Izquierda",
-            Self::Center => "Centro",
-            Self::Right => "Derecha",
-            Self::Justify => "Justificado",
-        }
+    pub fn name(self, lang: Language) -> &'static str {
+        lang.alignment_name(self)
     }
 
     /// Marca al inicio de un párrafo que cambia solo su alineación.
@@ -269,12 +240,8 @@ pub enum VAlign {
 impl VAlign {
     pub const ALL: [VAlign; 3] = [Self::Top, Self::Middle, Self::Bottom];
 
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Top => "Arriba",
-            Self::Middle => "Centro",
-            Self::Bottom => "Abajo",
-        }
+    pub fn name(self, lang: Language) -> &'static str {
+        lang.valign_name(self)
     }
 }
 
