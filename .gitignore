@@ -1,5 +1,6 @@
 # Compilación de Rust y artefactos de build
 /target/
+/target-dev/
 /dist/
 /dist-*/
 /dist-release/

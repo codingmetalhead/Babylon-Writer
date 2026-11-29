@@ -2,6 +2,7 @@
 
 mod app;
 mod assets;
+mod channel;
 mod document;
 mod fonts;
 mod i18n;
@@ -18,7 +19,7 @@ pub const NORMAL_SIZE: [f32; 2] = [1100.0, 760.0];
 #[cfg(not(target_arch = "wasm32"))]
 fn main() -> eframe::Result<()> {
     let mut viewport = eframe::egui::ViewportBuilder::default()
-        .with_title("Editor de Novelas Ligeras")
+        .with_title(channel::APP_NAME)
         .with_inner_size(SPLASH_SIZE)
         .with_min_inner_size([640.0, 420.0])
         .with_transparent(true)
@@ -32,7 +33,7 @@ fn main() -> eframe::Result<()> {
     };
 
     eframe::run_native(
-        "Editor de Novelas Ligeras",
+        channel::APP_NAME,
         options,
         Box::new(|cc| Ok(Box::new(app::NovelEditor::new(cc)))),
     )

@@ -64,7 +64,7 @@ pub fn show(ctx: &Context, view: &mut ViewSettings) {
                         ui.end_row();
                     }
                 });
-            if crate::platform::DESKTOP_UPDATES {
+            if crate::platform::DESKTOP_UPDATES && !crate::channel::IS_DEV {
                 ui.separator();
                 ui.label(tr.pref_updates_section);
                 ui.checkbox(&mut view.check_updates, tr.pref_check_updates);

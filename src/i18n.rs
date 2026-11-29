@@ -15,8 +15,6 @@ pub enum Language {
 impl Language {
     pub const ALL: [Language; 3] = [Self::Spanish, Self::English, Self::Portuguese];
 
-    pub const APP_NAME: &'static str = "Babylon";
-
     pub fn name(self) -> &'static str {
         match self {
             Self::Spanish => "Español",
@@ -232,7 +230,7 @@ impl Language {
     pub fn tr(self) -> Translations {
         match self {
             Language::Spanish => Translations {
-                app_title: Self::APP_NAME,
+                app_title: crate::channel::APP_NAME,
                 // Menú
                 menu_file: "Archivo",
                 menu_new: "Nuevo",
@@ -384,7 +382,7 @@ impl Language {
                 default_region: "Región / Facción",
             },
             Language::English => Translations {
-                app_title: Self::APP_NAME,
+                app_title: crate::channel::APP_NAME,
                 // Menu
                 menu_file: "File",
                 menu_new: "New",
@@ -536,7 +534,7 @@ impl Language {
                 default_region: "Region / Faction",
             },
             Language::Portuguese => Translations {
-                app_title: Self::APP_NAME,
+                app_title: crate::channel::APP_NAME,
                 // Menu
                 menu_file: "Arquivo",
                 menu_new: "Novo",

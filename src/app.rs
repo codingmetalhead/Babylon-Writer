@@ -51,7 +51,9 @@ impl NovelEditor {
         }
 
         let update_rx = update::spawn_check(
-            view.check_updates && crate::platform::DESKTOP_UPDATES,
+            view.check_updates
+                && crate::platform::DESKTOP_UPDATES
+                && !crate::channel::IS_DEV,
             cc.egui_ctx.clone(),
         );
         Self {

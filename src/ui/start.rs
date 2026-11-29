@@ -227,7 +227,11 @@ impl NovelEditor {
                 match self.view.start_screen {
                     StartScreen::Home => {
                         ui.label(
-                            egui::RichText::new(tr.start_kicker)
+                            egui::RichText::new(format!(
+                                "{}{}",
+                                tr.start_kicker,
+                                crate::channel::BADGE
+                            ))
                                 .size(10.5)
                                 .strong()
                                 .color(accent),

@@ -18,7 +18,7 @@ pub const PAGE_PRESETS: &[(&str, f32, f32)] = &[
 fn installer_language_override() -> Option<Language> {
     let local_app_data = std::env::var_os("LOCALAPPDATA")?;
     let path = PathBuf::from(local_app_data)
-        .join("Babylon")
+        .join(crate::channel::DATA_DIR)
         .join("installer_language.txt");
     let raw = std::fs::read_to_string(&path).ok()?;
     let _ = std::fs::remove_file(&path);
