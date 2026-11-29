@@ -191,15 +191,15 @@ fn add_strand<'a>(
     for index in 0..count {
         let (title, text) = match section {
             WorkbenchSection::Story => (
-                view.chapters[index].display_name(),
+                view.chapters[index].display_name(view.language),
                 view.chapters[index].text.as_str(),
             ),
             WorkbenchSection::Characters => (
-                view.characters[index].display_name(),
+                view.characters[index].display_name(view.language),
                 view.characters[index].text.as_str(),
             ),
             WorkbenchSection::Worldbuilding => (
-                view.worldbuilding[index].display_name(),
+                view.worldbuilding[index].display_name(view.language),
                 view.worldbuilding[index].text.as_str(),
             ),
             WorkbenchSection::Resources => unreachable!(),

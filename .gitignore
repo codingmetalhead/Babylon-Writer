@@ -1,13 +1,26 @@
 # Compilación de Rust y artefactos de build
 /target/
+/dist/
+/dist-*/
+/dist-release/
 /dist-web/
 /dist-port-installer/
-**/*.rs.bk
+*.zip
+*.exe
+*.msi
+*.msix
+*.pdb
+*.dll
+*.so
+*.dylib
 
-# Build web (Trunk / wasm-bindgen / wasm-pack)
-index.html
-trunk.toml
-netlify.toml
+# Build web (Trunk) y despliegue: se quedan solo en local.
+# index.html, Trunk.toml y los scripts no se publican.
+/*.ps1
+/index.html
+/Trunk.toml
+/source/favicon.ico
+/source/favicon.png
 .trunk/
 pkg/
 *.wasm
@@ -15,7 +28,28 @@ pkg/
 # Estado local de ejecución y proyectos recientes
 recent_projects.json
 preferences.json
+installer_language.txt
+*.novel
 *.novel.bak
+*.novel.bak-*
+
+# Vínculo local con Netlify (no es necesario en el repo)
+.netlify/
+
+# Secretos / configuración local
+.env
+.env.*
+*.key
+*.pem
+*.p12
+*.pfx
+*.log
+
+# Scripts con rutas absolutas personales
+/source/ico.ps1
+
+# El script del instalador se mantiene fuera del repo público.
+/installer/
 
 # Editores y sistema
 .vscode/
@@ -23,5 +57,3 @@ preferences.json
 .DS_Store
 Thumbs.db
 *.bak*
-installer/
-*.ps1

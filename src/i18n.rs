@@ -114,7 +114,7 @@ impl Language {
         match (self, section) {
             (Language::Spanish, WorkbenchSection::Story) => "Historia",
             (Language::Spanish, WorkbenchSection::Characters) => "Personajes",
-            (Language::Spanish, WorkbenchSection::Worldbuilding) => "Worldbuilding",
+            (Language::Spanish, WorkbenchSection::Worldbuilding) => "Mundo",
             (Language::Spanish, WorkbenchSection::Resources) => "Recursos",
 
             (Language::English, WorkbenchSection::Story) => "Story",
@@ -124,8 +124,38 @@ impl Language {
 
             (Language::Portuguese, WorkbenchSection::Story) => "História",
             (Language::Portuguese, WorkbenchSection::Characters) => "Personagens",
-            (Language::Portuguese, WorkbenchSection::Worldbuilding) => "Worldbuilding",
+            (Language::Portuguese, WorkbenchSection::Worldbuilding) => "Mundo",
             (Language::Portuguese, WorkbenchSection::Resources) => "Recursos",
+        }
+    }
+
+    /// Nombre de los elementos del workbench según el idioma.
+    pub fn chapter_label(self) -> &'static str {
+        match self {
+            Self::Spanish | Self::Portuguese => "Capítulo",
+            Self::English => "Chapter",
+        }
+    }
+
+    pub fn character_label(self) -> &'static str {
+        match self {
+            Self::Spanish => "Personaje",
+            Self::English => "Character",
+            Self::Portuguese => "Personagem",
+        }
+    }
+
+    pub fn entry_label(self) -> &'static str {
+        match self {
+            Self::Spanish | Self::Portuguese => "Entrada",
+            Self::English => "Entry",
+        }
+    }
+
+    pub fn resource_label(self) -> &'static str {
+        match self {
+            Self::Spanish | Self::Portuguese => "Recurso",
+            Self::English => "Resource",
         }
     }
 
@@ -213,7 +243,7 @@ impl Language {
                 menu_paragraph: "Párrafo",
                 menu_insert: "Insertar",
                 menu_view: "Vista",
-                menu_show_workbench: "Panel de workbench",
+                menu_show_workbench: "Panel de trabajo",
                 menu_show_panel: "Panel de formato",
                 menu_margins: "Guías de márgenes",
                 menu_drop_cap: "Letra capital grande",
@@ -241,10 +271,12 @@ impl Language {
                 color_text: "Texto",
                 color_muted: "Texto secundario",
                 // Workbench
-                wb_story: "story",
-                wb_characters: "characters",
-                wb_worldbuilding: "worldbuilding",
-                wb_resources: "resources",
+                wb_story: "historia",
+                wb_characters: "personajes",
+                wb_worldbuilding: "mundo",
+                wb_resources: "recursos",
+                wb_title: "MESA DE TRABAJO",
+                wb_window_title: "Mesa de trabajo",
                 wb_rename: "Renombrar",
                 wb_delete: "Eliminar",
                 // Panel de formato
@@ -284,7 +316,7 @@ impl Language {
                 tower_title: "PIZARRA",
                 tower_empty_title: "Aún no hay papeles",
                 tower_empty_subtitle:
-                    "Crea capítulos, personajes o entradas de worldbuilding para ver la pizarra",
+                    "Crea capítulos, personajes o entradas de mundo para ver la pizarra",
                 tower_hint_selected: "Rueda: acercar / alejar · Esc: vista general",
                 tower_hint_overview: "Haz clic en un papel para viajar · Rueda: acercar / alejar",
                 tower_paper_label: "papel",
@@ -300,7 +332,7 @@ impl Language {
                 ctx_insert_resource: "Insertar recurso",
                 // Overlays y avisos
                 empty_project_hint:
-                    "Proyecto en blanco — usa '+' en story, characters o worldbuilding",
+                    "Proyecto en blanco — usa '+' en historia, personajes o mundo",
                 exit_focus_btn: "Salir de concentración (Esc)",
                 update_available: "Nueva versión {} disponible",
                 update_download: "Descargar",
@@ -339,12 +371,12 @@ impl Language {
                 tpl_ln_tag: "FICCIÓN",
                 tpl_ln_summary:
                     "Incluye un primer capítulo listo para escribir, ficha de protagonista y entrada de mundo.",
-                tpl_ln_hint: "Estructura: Story (Cap. 1) · Characters (1) · Worldbuilding (1)",
+                tpl_ln_hint: "Estructura: Historia (Cap. 1) · Personajes (1) · Mundo (1)",
                 tpl_wb_title: "Biblia de mundo",
                 tpl_wb_tag: "WORLDBUILDING",
                 tpl_wb_summary:
                     "Enfocado en construir el universo primero: fichas de personajes y entradas de mundo.",
-                tpl_wb_hint: "Estructura: Characters (1) · Worldbuilding (1)",
+                tpl_wb_hint: "Estructura: Personajes (1) · Mundo (1)",
                 default_chapter_1: "Capítulo 1",
                 default_protagonist: "Protagonista",
                 default_setting: "Escenario principal",
@@ -395,6 +427,8 @@ impl Language {
                 wb_characters: "characters",
                 wb_worldbuilding: "worldbuilding",
                 wb_resources: "resources",
+                wb_title: "WORKBENCH",
+                wb_window_title: "Workbench",
                 wb_rename: "Rename",
                 wb_delete: "Delete",
                 // Format panel
@@ -513,7 +547,7 @@ impl Language {
                 menu_paragraph: "Parágrafo",
                 menu_insert: "Inserir",
                 menu_view: "Exibir",
-                menu_show_workbench: "Painel de workbench",
+                menu_show_workbench: "Painel de trabalho",
                 menu_show_panel: "Painel de formatação",
                 menu_margins: "Guias de margem",
                 menu_drop_cap: "Capitular grande",
@@ -541,10 +575,12 @@ impl Language {
                 color_text: "Texto",
                 color_muted: "Texto secundário",
                 // Workbench
-                wb_story: "story",
-                wb_characters: "characters",
-                wb_worldbuilding: "worldbuilding",
-                wb_resources: "resources",
+                wb_story: "história",
+                wb_characters: "personagens",
+                wb_worldbuilding: "mundo",
+                wb_resources: "recursos",
+                wb_title: "ÁREA DE TRABALHO",
+                wb_window_title: "Área de trabalho",
                 wb_rename: "Renomear",
                 wb_delete: "Excluir",
                 // Painel de formatação
@@ -584,7 +620,7 @@ impl Language {
                 tower_title: "QUADRO",
                 tower_empty_title: "Ainda não há papéis",
                 tower_empty_subtitle:
-                    "Crie capítulos, personagens ou entradas de worldbuilding para ver o quadro",
+                    "Crie capítulos, personagens ou entradas de mundo para ver o quadro",
                 tower_hint_selected: "Roda: aproximar / afastar · Esc: visão geral",
                 tower_hint_overview: "Clique em um papel para viajar · Roda: aproximar / afastar",
                 tower_paper_label: "papel",
@@ -600,7 +636,7 @@ impl Language {
                 ctx_insert_resource: "Inserir recurso",
                 // Overlays e avisos
                 empty_project_hint:
-                    "Projeto em branco — use '+' em story, characters ou worldbuilding",
+                    "Projeto em branco — use '+' em história, personagens ou mundo",
                 exit_focus_btn: "Sair do modo foco (Esc)",
                 update_available: "Nova versão {} disponível",
                 update_download: "Baixar",
@@ -639,12 +675,12 @@ impl Language {
                 tpl_ln_tag: "FICÇÃO",
                 tpl_ln_summary:
                     "Inclui um primeiro capítulo pronto para escrever, ficha de protagonista e entrada de mundo.",
-                tpl_ln_hint: "Estrutura: Story (Cap. 1) · Characters (1) · Worldbuilding (1)",
+                tpl_ln_hint: "Estrutura: História (Cap. 1) · Personagens (1) · Mundo (1)",
                 tpl_wb_title: "Bíblia de mundo",
                 tpl_wb_tag: "WORLDBUILDING",
                 tpl_wb_summary:
                     "Focado em construir o universo primeiro: fichas de personagens e entradas de mundo.",
-                tpl_wb_hint: "Estrutura: Characters (1) · Worldbuilding (1)",
+                tpl_wb_hint: "Estrutura: Personagens (1) · Mundo (1)",
                 default_chapter_1: "Capítulo 1",
                 default_protagonist: "Protagonista",
                 default_setting: "Cenário principal",
@@ -699,6 +735,8 @@ pub struct Translations {
     pub wb_characters: &'static str,
     pub wb_worldbuilding: &'static str,
     pub wb_resources: &'static str,
+    pub wb_title: &'static str,
+    pub wb_window_title: &'static str,
     pub wb_rename: &'static str,
     pub wb_delete: &'static str,
     // Format panel

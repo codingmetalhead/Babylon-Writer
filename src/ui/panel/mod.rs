@@ -19,6 +19,7 @@ fn draw_panel_bar_controls(
     title: &str,
     view: &mut ViewSettings,
     floating: bool,
+    allow_float: bool,
     on_toggle_float: impl FnOnce(&mut ViewSettings),
     on_close: impl FnOnce(&mut ViewSettings),
 ) {
@@ -62,28 +63,30 @@ fn draw_panel_bar_controls(
         egui::pos2(header.right() - 28.0, header.center().y),
         egui::vec2(16.0, 16.0),
     );
-    let dock_resp = ui.interact(
-        dock_rect,
-        ui.id().with(("panel_dock", title, floating)),
-        Sense::click(),
-    );
-    if dock_resp.hovered() {
-        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-    }
-    let dock_glyph = if floating { "⤢" } else { "⧉" };
-    ui.painter().text(
-        dock_rect.center(),
-        egui::Align2::CENTER_CENTER,
-        dock_glyph,
-        egui::FontId::proportional(11.5),
+    if allow_float {
+        let dock_resp = ui.interact(
+            dock_rect,
+            ui.id().with(("panel_dock", title, floating)),
+            Sense::click(),
+        );
         if dock_resp.hovered() {
-            color(theme.text)
-        } else {
-            color(theme.muted)
-        },
-    );
-    if dock_resp.clicked() {
-        on_toggle_float(view);
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
+        let dock_glyph = if floating { "⤢" } else { "⧉" };
+        ui.painter().text(
+            dock_rect.center(),
+            egui::Align2::CENTER_CENTER,
+            dock_glyph,
+            egui::FontId::proportional(11.5),
+            if dock_resp.hovered() {
+                color(theme.text)
+            } else {
+                color(theme.muted)
+            },
+        );
+        if dock_resp.clicked() {
+            on_toggle_float(view);
+        }
     }
 }
 
@@ -94,8 +97,9 @@ pub fn show(ctx: &Context, doc: &mut Document, view: &mut ViewSettings, pages: u
     let theme = view.theme;
     let bg = color(theme.panel);
     let tr = view.language.tr();
+    let allow_float = crate::platform::FLOATING_PANELS;
 
-    if view.panel_floating {
+    if allow_float && view.panel_floating {
         let vp_id = ViewportId::from_hash_of("format_viewport");
         let builder = ViewportBuilder::default()
             .with_title(tr.panel_window_title)
@@ -121,6 +125,7 @@ pub fn show(ctx: &Context, doc: &mut Document, view: &mut ViewSettings, pages: u
                         tr.panel_title,
                         view,
                         true,
+                        allow_float,
                         |v| {
                             if let Some(outer) = vctx.input(|i| i.viewport().outer_rect) {
                                 v.panel_pos = outer.min;
@@ -158,6 +163,7 @@ pub fn show(ctx: &Context, doc: &mut Document, view: &mut ViewSettings, pages: u
                     tr.panel_title,
                     view,
                     false,
+                    allow_float,
                     |v| {
                         v.panel_floating = true;
                         if let Some(p) = pointer_pos {
@@ -169,10 +175,10 @@ pub fn show(ctx: &Context, doc: &mut Document, view: &mut ViewSettings, pages: u
                         v.panel_floating = false;
                     },
                 );
-                if header_resp.hovered() {
+                if allow_float && header_resp.hovered() {
                     ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
                 }
-                if header_resp.drag_started() {
+                if allow_float && header_resp.drag_started() {
                     view.panel_floating = true;
                     if let Some(p) = pointer_pos {
                         view.panel_pos = p - egui::vec2(80.0, 11.0);

@@ -181,6 +181,7 @@ fn draw_bar_controls(
     title: &str,
     view: &mut ViewSettings,
     floating: bool,
+    allow_float: bool,
     on_toggle_float: impl FnOnce(&mut ViewSettings),
     on_close: impl FnOnce(&mut ViewSettings),
 ) {
@@ -224,28 +225,30 @@ fn draw_bar_controls(
         egui::pos2(header.right() - 28.0, header.center().y),
         egui::vec2(16.0, 16.0),
     );
-    let dock_resp = ui.interact(
-        dock_rect,
-        ui.id().with(("bar_dock", title, floating)),
-        Sense::click(),
-    );
-    if dock_resp.hovered() {
-        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-    }
-    let dock_glyph = if floating { "⤢" } else { "⧉" };
-    ui.painter().text(
-        dock_rect.center(),
-        egui::Align2::CENTER_CENTER,
-        dock_glyph,
-        egui::FontId::proportional(11.5),
+    if allow_float {
+        let dock_resp = ui.interact(
+            dock_rect,
+            ui.id().with(("bar_dock", title, floating)),
+            Sense::click(),
+        );
         if dock_resp.hovered() {
-            color(theme.text)
-        } else {
-            color(theme.muted)
-        },
-    );
-    if dock_resp.clicked() {
-        on_toggle_float(view);
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
+        let dock_glyph = if floating { "⤢" } else { "⧉" };
+        ui.painter().text(
+            dock_rect.center(),
+            egui::Align2::CENTER_CENTER,
+            dock_glyph,
+            egui::FontId::proportional(11.5),
+            if dock_resp.hovered() {
+                color(theme.text)
+            } else {
+                color(theme.muted)
+            },
+        );
+        if dock_resp.clicked() {
+            on_toggle_float(view);
+        }
     }
 }
 
@@ -264,12 +267,14 @@ pub fn show(
         .unwrap_or_default();
 
     let theme = view.theme;
+    let tr = view.language.tr();
+    let allow_float = crate::platform::FLOATING_PANELS;
     let mut switch_to = None;
 
-    if view.workbench_floating {
+    if allow_float && view.workbench_floating {
         let vp_id = ViewportId::from_hash_of("workbench_viewport");
         let builder = ViewportBuilder::default()
-            .with_title("Workbench")
+            .with_title(tr.wb_window_title)
             .with_inner_size([265.0, 520.0])
             .with_min_inner_size([200.0, 200.0])
             .with_position(view.workbench_pos);
@@ -289,9 +294,10 @@ pub fn show(
                     draw_bar_controls(
                         ui,
                         header,
-                        "WORKBENCH",
+                        tr.wb_title,
                         view,
                         true,
+                        allow_float,
                         |v| {
                             if let Some(outer) = vctx.input(|i| i.viewport().outer_rect) {
                                 v.workbench_pos = outer.min;
@@ -329,9 +335,10 @@ pub fn show(
                 draw_bar_controls(
                     ui,
                     full_bar,
-                    "WORKBENCH",
+                    tr.wb_title,
                     view,
                     false,
+                    allow_float,
                     |view| {
                         view.workbench_floating = true;
                         if let Some(p) = pointer_pos {
@@ -343,10 +350,10 @@ pub fn show(
                         view.workbench_floating = false;
                     },
                 );
-                if header_resp.hovered() {
+                if allow_float && header_resp.hovered() {
                     ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
                 }
-                if header_resp.drag_started() {
+                if allow_float && header_resp.drag_started() {
                     view.workbench_floating = true;
                     if let Some(p) = pointer_pos {
                         view.workbench_pos = p - egui::vec2(70.0, 11.0);
@@ -467,7 +474,7 @@ fn content(
                         if is_selected || resp.hovered() {
                             ui.painter().rect_filled(rect, 4.0, color(theme.active));
                         }
-                        let label = view.chapters[idx].display_name();
+                        let label = view.chapters[idx].display_name(view.language);
                         ui.painter().text(
                             egui::pos2(rect.left() + 8.0, rect.center().y),
                             egui::Align2::LEFT_CENTER,
@@ -581,7 +588,7 @@ fn content(
                         if is_selected || resp.hovered() {
                             ui.painter().rect_filled(rect, 4.0, color(theme.active));
                         }
-                        let label = view.characters[idx].display_name();
+                        let label = view.characters[idx].display_name(view.language);
                         ui.painter().text(
                             egui::pos2(rect.left() + 8.0, rect.center().y),
                             egui::Align2::LEFT_CENTER,
@@ -695,7 +702,7 @@ fn content(
                         if is_selected || resp.hovered() {
                             ui.painter().rect_filled(rect, 4.0, color(theme.active));
                         }
-                        let label = view.worldbuilding[idx].display_name();
+                        let label = view.worldbuilding[idx].display_name(view.language);
                         ui.painter().text(
                             egui::pos2(rect.left() + 8.0, rect.center().y),
                             egui::Align2::LEFT_CENTER,
@@ -860,9 +867,15 @@ fn content(
 
     if let Some((sec, idx)) = delete_target {
         let label = match sec {
-            WorkbenchSection::Story => view.chapters.get(idx).map(|c| c.display_name()),
-            WorkbenchSection::Characters => view.characters.get(idx).map(|c| c.display_name()),
-            WorkbenchSection::Worldbuilding => view.worldbuilding.get(idx).map(|c| c.display_name()),
+            WorkbenchSection::Story => view.chapters.get(idx).map(|c| c.display_name(view.language)),
+            WorkbenchSection::Characters => view
+                .characters
+                .get(idx)
+                .map(|c| c.display_name(view.language)),
+            WorkbenchSection::Worldbuilding => view
+                .worldbuilding
+                .get(idx)
+                .map(|c| c.display_name(view.language)),
             WorkbenchSection::Resources => None,
         }
         .unwrap_or_else(|| "Elemento".to_owned());

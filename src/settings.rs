@@ -148,12 +148,13 @@ impl ChapterItem {
         Self { index, title, text }
     }
 
-    pub fn display_name(&self) -> String {
+    pub fn display_name(&self, lang: Language) -> String {
         let clean = self.title.trim();
+        let label = lang.chapter_label();
         if clean.is_empty() {
-            format!("Chapter {}", self.index)
+            format!("{label} {}", self.index)
         } else {
-            format!("Chapter {} : {clean}", self.index)
+            format!("{label} {} : {clean}", self.index)
         }
     }
 
@@ -188,12 +189,18 @@ impl WorkbenchEntry {
         }
     }
 
-    pub fn display_name(&self) -> String {
+    pub fn display_name(&self, lang: Language) -> String {
         let clean = self.title.trim();
+        let label = match self.label_prefix.as_str() {
+            "Character" | "Personaje" | "Personagem" => lang.character_label(),
+            "Entry" | "Entrada" => lang.entry_label(),
+            "Resource" | "Recurso" => lang.resource_label(),
+            other => other,
+        };
         if clean.is_empty() {
-            format!("{} {}", self.label_prefix, self.index)
+            format!("{label} {}", self.index)
         } else {
-            format!("{} {} : {clean}", self.label_prefix, self.index)
+            format!("{label} {} : {clean}", self.index)
         }
     }
 

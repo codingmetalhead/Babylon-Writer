@@ -14,6 +14,16 @@ enum PanelSide {
 }
 
 fn panel_tip(lang: Language, side: PanelSide) -> &'static str {
+    if !crate::platform::FLOATING_PANELS {
+        return match (lang, side) {
+            (Language::Spanish, PanelSide::Left) => "Panel izquierdo\nClic: mostrar / ocultar",
+            (Language::Spanish, PanelSide::Right) => "Panel derecho\nClic: mostrar / ocultar",
+            (Language::English, PanelSide::Left) => "Left panel\nClick: show / hide",
+            (Language::English, PanelSide::Right) => "Right panel\nClick: show / hide",
+            (Language::Portuguese, PanelSide::Left) => "Painel esquerdo\nClique: mostrar / ocultar",
+            (Language::Portuguese, PanelSide::Right) => "Painel direito\nClique: mostrar / ocultar",
+        };
+    }
     match (lang, side) {
         (Language::Spanish, PanelSide::Left) => {
             "Panel izquierdo\nClic: mostrar / ocultar · Clic derecho: flotante"
@@ -79,7 +89,7 @@ fn panel_button(ui: &mut egui::Ui, view: &mut ViewSettings, side: PanelSide, lan
     if visible {
         ui.painter().rect_filled(filled.shrink(1.5), 1.5, icon_color);
     }
-    if floating {
+    if crate::platform::FLOATING_PANELS && floating {
         ui.painter().circle_filled(
             Pos2::new(icon.right() - 1.0, icon.top() + 1.0),
             2.4,
@@ -97,7 +107,7 @@ fn panel_button(ui: &mut egui::Ui, view: &mut ViewSettings, side: PanelSide, lan
             PanelSide::Right => view.show_panel = !view.show_panel,
         }
     }
-    if resp.secondary_clicked() {
+    if crate::platform::FLOATING_PANELS && resp.secondary_clicked() {
         match side {
             PanelSide::Left => {
                 view.workbench_floating = !view.workbench_floating;

@@ -8,8 +8,9 @@ use crate::{
     },
     ui::{self, splash::Splash, workspace::open_and_focus_tab, Actions},
     update::{self, ReleaseNotice},
-    NORMAL_SIZE,
 };
+#[cfg(not(target_arch = "wasm32"))]
+use crate::NORMAL_SIZE;
 use eframe::egui;
 use std::{path::PathBuf, sync::mpsc::Receiver};
 
@@ -17,11 +18,14 @@ pub struct NovelEditor {
     pub(crate) doc: Document,
     pub(crate) view: ViewSettings,
     pages: usize,
-    /// `Some` mientras se muestra la pantalla de carga.
+    /// `Some` mientras se muestra la pantalla de carga (solo escritorio).
     splash: Option<Splash>,
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     last_monitor_size: Option<egui::Vec2>,
     update_rx: Receiver<ReleaseNotice>,
     pending_update: Option<ReleaseNotice>,
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) web_open_rx: Option<Receiver<Result<(String, NovelProjectData), String>>>,
 }
 
 impl NovelEditor {
@@ -38,23 +42,84 @@ impl NovelEditor {
         view.recent_files = load_recent_projects();
         view.theme.apply(&cc.egui_ctx);
 
-        let update_rx = update::spawn_check(view.check_updates, cc.egui_ctx.clone());
+        // En web no hay pantalla de inicio ni splash: se entra directo al editor.
+        #[cfg(target_arch = "wasm32")]
+        {
+            view.start_screen = StartScreen::Editor;
+            view.workspace_empty = true;
+            view.has_pages = false;
+        }
+
+        let update_rx = update::spawn_check(
+            view.check_updates && crate::platform::DESKTOP_UPDATES,
+            cc.egui_ctx.clone(),
+        );
         Self {
             doc,
             view,
             pages: 1,
+            #[cfg(target_arch = "wasm32")]
+            splash: None,
+            #[cfg(not(target_arch = "wasm32"))]
             splash: Some(Splash::new(&cc.egui_ctx)),
             last_monitor_size: None,
             update_rx,
             pending_update: None,
+            #[cfg(target_arch = "wasm32")]
+            web_open_rx: None,
         }
     }
 
+    #[cfg(target_arch = "wasm32")]
+    fn poll_web_open(&mut self) {
+        let Some(rx) = &self.web_open_rx else {
+            return;
+        };
+        match rx.try_recv() {
+            Ok(Ok((filename, mut data))) => {
+                self.web_open_rx = None;
+                let stem = PathBuf::from(&filename)
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("Sin título")
+                    .to_owned();
+                if data.project_name.trim().is_empty() {
+                    data.project_name = stem.clone();
+                }
+                self.doc.project_name = Some(data.project_name.clone());
+                self.doc.format = data.format.clone();
+                self.doc.format.sanitize();
+                self.doc.path = None;
+                self.doc.dirty = false;
+                self.doc.status = format!("Cargado: {filename}");
+                self.view.start_screen = StartScreen::Editor;
+                self.apply_project_data(data);
+            }
+            Ok(Err(err)) => {
+                self.web_open_rx = None;
+                self.doc.status = format!("Error al cargar: {err}");
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => {}
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                self.web_open_rx = None;
+            }
+        }
+    }
+
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     fn center_normal_window(&self, ctx: &egui::Context) {
-        if let Some(mon) = ctx.input(|i| i.viewport().monitor_size) {
-            let x = ((mon.x - NORMAL_SIZE[0]) * 0.5).max(0.0);
-            let y = ((mon.y - NORMAL_SIZE[1]) * 0.5).max(0.0);
-            ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(egui::pos2(x, y)));
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            if let Some(mon) = ctx.input(|i| i.viewport().monitor_size) {
+                let x = ((mon.x - NORMAL_SIZE[0]) * 0.5).max(0.0);
+                let y = ((mon.y - NORMAL_SIZE[1]) * 0.5).max(0.0);
+                ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(egui::pos2(x, y)));
+            }
+        }
+
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = ctx;
         }
     }
 
@@ -174,26 +239,46 @@ impl NovelEditor {
                 .view
                 .chapters
                 .get(tab.index)
-                .map(|c| format!("📄 {}", c.display_name()))
-                .unwrap_or_else(|| format!("📄 Chapter {}", tab.index + 1)),
+                .map(|c| format!("📄 {}", c.display_name(self.view.language)))
+                .unwrap_or_else(|| {
+                    format!(
+                        "📄 {} {}",
+                        self.view.language.chapter_label(),
+                        tab.index + 1
+                    )
+                }),
             WorkbenchSection::Characters => self
                 .view
                 .characters
                 .get(tab.index)
-                .map(|c| format!("🪪 {}", c.display_name()))
-                .unwrap_or_else(|| format!("🪪 Character {}", tab.index + 1)),
+                .map(|c| format!("🪪 {}", c.display_name(self.view.language)))
+                .unwrap_or_else(|| {
+                    format!(
+                        "🪪 {} {}",
+                        self.view.language.character_label(),
+                        tab.index + 1
+                    )
+                }),
             WorkbenchSection::Worldbuilding => self
                 .view
                 .worldbuilding
                 .get(tab.index)
-                .map(|c| format!("🌍 {}", c.display_name()))
-                .unwrap_or_else(|| format!("🌍 Entry {}", tab.index + 1)),
+                .map(|c| format!("🌍 {}", c.display_name(self.view.language)))
+                .unwrap_or_else(|| {
+                    format!("🌍 {} {}", self.view.language.entry_label(), tab.index + 1)
+                }),
             WorkbenchSection::Resources => self
                 .view
                 .resources
                 .get(tab.index)
                 .map(|r| format!("🖼️ {}", r.display_name()))
-                .unwrap_or_else(|| format!("🖼️ Resource {}", tab.index + 1)),
+                .unwrap_or_else(|| {
+                    format!(
+                        "🖼️ {} {}",
+                        self.view.language.resource_label(),
+                        tab.index + 1
+                    )
+                }),
         }
     }
 
@@ -727,7 +812,7 @@ impl NovelEditor {
         let template = character_sheet_template(num, self.view.language);
         self.view.characters.push(WorkbenchEntry::new(
             num,
-            "Character",
+            self.view.language.character_label(),
             String::new(),
             template,
         ));
@@ -750,7 +835,12 @@ impl NovelEditor {
         let template = worldbuilding_template(num, self.view.language);
         self.view
             .worldbuilding
-            .push(WorkbenchEntry::new(num, "Entry", String::new(), template));
+            .push(WorkbenchEntry::new(
+                num,
+                self.view.language.entry_label(),
+                String::new(),
+                template,
+            ));
         let new_idx = self.view.worldbuilding.len() - 1;
 
         self.view.workspace_empty = false;
@@ -786,34 +876,49 @@ impl eframe::App for NovelEditor {
     }
 
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        if let Some(splash) = &mut self.splash {
-            if splash.show(ctx, &self.view.theme) {
-                self.splash = None;
-                ctx.send_viewport_cmd(egui::ViewportCommand::Decorations(true));
-                ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(
-                    NORMAL_SIZE[0],
-                    NORMAL_SIZE[1],
-                )));
-                self.center_normal_window(ctx);
-                self.last_monitor_size = ctx.input(|i| i.viewport().monitor_size);
+        #[cfg(target_arch = "wasm32")]
+        self.poll_web_open();
+
+        // Splash: solo escritorio.
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            if let Some(splash) = &mut self.splash {
+                if splash.show(ctx, &self.view.theme) {
+                    self.splash = None;
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Decorations(true));
+                    ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(
+                        NORMAL_SIZE[0],
+                        NORMAL_SIZE[1],
+                    )));
+                    self.center_normal_window(ctx);
+                    self.last_monitor_size = ctx.input(|i| i.viewport().monitor_size);
+                }
+                return;
             }
-            return;
         }
 
-        let monitor_size = ctx.input(|i| i.viewport().monitor_size);
-        if monitor_size.is_some() && monitor_size != self.last_monitor_size {
-            self.last_monitor_size = monitor_size;
-            self.center_normal_window(ctx);
+        // Re-centrado al cambiar de monitor: solo escritorio.
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let monitor_size = ctx.input(|i| i.viewport().monitor_size);
+            if monitor_size.is_some() && monitor_size != self.last_monitor_size {
+                self.last_monitor_size = monitor_size;
+                self.center_normal_window(ctx);
+            }
         }
 
         self.poll_update();
         let app_title = self.view.language.tr().app_title;
 
-        if self.view.start_screen != StartScreen::Editor {
-            self.show_start_window(ctx);
-            ctx.send_viewport_cmd(egui::ViewportCommand::Title(app_title.to_owned()));
-            ui::overlays::update_banner(ctx, &mut self.view, &mut self.pending_update);
-            return;
+        // Pantalla de inicio: solo escritorio (en web se entra directo al editor).
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            if self.view.start_screen != StartScreen::Editor {
+                self.show_start_window(ctx);
+                ctx.send_viewport_cmd(egui::ViewportCommand::Title(app_title.to_owned()));
+                ui::overlays::update_banner(ctx, &mut self.view, &mut self.pending_update);
+                return;
+            }
         }
 
         if ctx.input(|i| i.viewport().close_requested()) && !self.doc.confirm_discard() {
@@ -894,9 +999,27 @@ impl NovelEditor {
             self.create_new_world_entry();
         }
         if a.open {
-            if let Some((path, data)) = self.doc.open_novel_dialog() {
-                self.push_recent(path);
-                self.apply_project_data(data);
+            #[cfg(target_arch = "wasm32")]
+            {
+                if self.doc.confirm_discard() {
+                    match crate::document::open_novel_web_dialog(ctx, &self.doc.format) {
+                        Ok(rx) => {
+                            self.web_open_rx = Some(rx);
+                            self.doc.status = "Seleccioná un archivo .novel...".into();
+                        }
+                        Err(e) => {
+                            self.doc.status = format!("No se pudo abrir el selector: {e}");
+                        }
+                    }
+                }
+            }
+
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                if let Some((path, data)) = self.doc.open_novel_dialog() {
+                    self.push_recent(path);
+                    self.apply_project_data(data);
+                }
             }
         }
         if a.save {

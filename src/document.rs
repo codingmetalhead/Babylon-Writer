@@ -1,4 +1,4 @@
-use crate::novel_format::NovelProjectData;
+use crate::novel_format::{decode_novel_bytes, encode_novel_bytes, NovelProjectData};
 use crate::settings::{Alignment, PageFormat};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::{
@@ -9,7 +9,10 @@ use crate::{
     settings::{ChapterItem, OpenTab, ResourceItem, WorkbenchSection},
 };
 #[cfg(target_arch = "wasm32")]
-use crate::novel_format::NOVEL_FORMAT_VERSION;
+use crate::{
+    novel_format::NOVEL_FORMAT_VERSION,
+    settings::{ChapterItem, OpenTab, WorkbenchSection},
+};
 use std::{ops::Range, path::PathBuf};
 #[cfg(not(target_arch = "wasm32"))]
 use std::{env, fs, io, path::Path};
@@ -317,6 +320,200 @@ fn trigger_browser_download(filename: &str, bytes: &[u8], mime: &str) -> Result<
     Ok(())
 }
 
+#[cfg(target_arch = "wasm32")]
+fn parse_imported_bytes(
+    filename: &str,
+    bytes: &[u8],
+    default_format: &PageFormat,
+) -> Result<NovelProjectData, String> {
+    let lower = filename.to_ascii_lowercase();
+    let has_novel_magic = bytes.len() >= 10 && &bytes[..10] == b"NOVELBAAL\0";
+
+    if lower.ends_with(".novel") || has_novel_magic {
+        let mut data = decode_novel_bytes(bytes).map_err(|e| e.to_string())?;
+        data.format.sanitize();
+        if data.project_name.trim().is_empty() {
+            data.project_name = PathBuf::from(filename)
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("Sin título")
+                .to_owned();
+        }
+        return Ok(data);
+    }
+
+    let raw_text = String::from_utf8(bytes.to_vec()).map_err(|e| e.to_string())?;
+    let normalized = raw_text.trim_start_matches('\u{feff}').replace("\r\n", "\n");
+    let mut fmt = default_format.clone();
+    fmt.sanitize();
+    let stem = PathBuf::from(filename)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("Sin título")
+        .to_owned();
+    let title = if fmt.header.trim().is_empty() {
+        stem.clone()
+    } else {
+        fmt.header.clone()
+    };
+
+    Ok(NovelProjectData {
+        version: NOVEL_FORMAT_VERSION,
+        project_name: stem,
+        format: fmt,
+        chapters: vec![ChapterItem::new(1, title, normalized)],
+        characters: Vec::new(),
+        worldbuilding: Vec::new(),
+        resources: Vec::new(),
+        open_tabs: vec![OpenTab {
+            section: WorkbenchSection::Story,
+            index: 0,
+        }],
+        active_section: Some(WorkbenchSection::Story),
+        active_index: Some(0),
+    })
+}
+
+/// Abre un selector de archivo en el navegador y devuelve el receptor con el proyecto cargado.
+#[cfg(target_arch = "wasm32")]
+pub fn open_novel_web_dialog(
+    ctx: &eframe::egui::Context,
+    default_format: &PageFormat,
+) -> Result<
+    std::sync::mpsc::Receiver<Result<(String, NovelProjectData), String>>,
+    String,
+> {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+    use std::sync::mpsc;
+    use wasm_bindgen::closure::Closure;
+    use wasm_bindgen::JsCast;
+
+    let window = web_sys::window().ok_or("No window available")?;
+    let document = window.document().ok_or("No document available")?;
+    let body = document.body().ok_or("No document body")?;
+
+    let input = document
+        .create_element("input")
+        .map_err(|_| "No se pudo crear el input de archivo")?
+        .dyn_into::<web_sys::HtmlInputElement>()
+        .map_err(|_| "El elemento no es HtmlInputElement")?;
+
+    input.set_type("file");
+    input.set_accept(".novel,.txt,.md");
+    let _ = input.style().set_property("position", "fixed");
+    let _ = input.style().set_property("left", "0");
+    let _ = input.style().set_property("top", "0");
+    let _ = input.style().set_property("width", "1px");
+    let _ = input.style().set_property("height", "1px");
+    let _ = input.style().set_property("opacity", "0.001");
+    body.append_child(&input)
+        .map_err(|_| "No se pudo adjuntar el input al DOM")?;
+
+    let (tx, rx) = mpsc::channel::<Result<(String, NovelProjectData), String>>();
+    let ctx_rc = Rc::new(ctx.clone());
+    let fmt_rc = Rc::new(default_format.clone());
+    let input_holder: Rc<RefCell<Option<web_sys::HtmlInputElement>>> =
+        Rc::new(RefCell::new(Some(input.clone())));
+    let body_rc = Rc::new(body.clone());
+
+    // No captura nada, así que es `Copy` y se puede usar dentro de varias closures.
+    let schedule_repaint = |egui_ctx: &eframe::egui::Context| {
+        egui_ctx.request_repaint();
+        if let Some(win) = web_sys::window() {
+            let c = egui_ctx.clone();
+            let cb = Closure::<dyn FnMut()>::once(move || {
+                c.request_repaint();
+            });
+            let _ = win.set_timeout_with_callback_and_timeout_and_arguments_0(
+                cb.as_ref().unchecked_ref(),
+                10,
+            );
+            cb.forget();
+        }
+    };
+
+    let on_change = Closure::<dyn FnMut(web_sys::Event)>::once({
+        let input_holder = input_holder.clone();
+        let body_rc = body_rc.clone();
+        let tx = tx;
+        let ctx_rc = ctx_rc.clone();
+        let fmt_rc = fmt_rc.clone();
+
+        move |_event: web_sys::Event| {
+            let maybe_input = input_holder.borrow_mut().take();
+            let Some(inp) = maybe_input else {
+                return;
+            };
+
+            // Closure con sus propias copias de `inp` y `body_rc` (move),
+            // y clonable para poder entregarle una copia a `on_load`.
+            let remove_input = {
+                let inp = inp.clone();
+                let body_rc = body_rc.clone();
+                move || {
+                    let _ = body_rc.remove_child(&inp);
+                }
+            };
+
+            let Some(files) = inp.files() else {
+                remove_input();
+                return;
+            };
+            let Some(file) = files.get(0) else {
+                remove_input();
+                return;
+            };
+
+            let filename = file.name();
+            let Ok(reader) = web_sys::FileReader::new() else {
+                let _ = tx.send(Err("No se pudo iniciar FileReader".into()));
+                schedule_repaint(&ctx_rc);
+                remove_input();
+                return;
+            };
+
+            let reader_ref = reader.clone();
+            let ctx_onload = ctx_rc.clone();
+            let fmt_onload = fmt_rc.clone();
+            let filename_onload = filename.clone();
+            let remove_input_load = remove_input.clone();
+            let tx_load = tx.clone();
+
+            let on_load = Closure::<dyn FnMut(web_sys::Event)>::once(move |_e: web_sys::Event| {
+                let res = match reader_ref.result() {
+                    Ok(val) => {
+                        let array = js_sys::Uint8Array::new(&val);
+                        let bytes = array.to_vec();
+                        parse_imported_bytes(&filename_onload, &bytes, &fmt_onload)
+                            .map(|data| (filename_onload.clone(), data))
+                    }
+                    Err(_) => Err("Error al leer el contenido del archivo".into()),
+                };
+
+                let _ = tx_load.send(res);
+                schedule_repaint(&ctx_onload);
+                remove_input_load();
+            });
+
+            reader.set_onload(Some(on_load.as_ref().unchecked_ref()));
+            on_load.forget();
+
+            if reader.read_as_array_buffer(&file).is_err() {
+                let _ = tx.send(Err("No se pudo leer el archivo seleccionado".into()));
+                schedule_repaint(&ctx_rc);
+                remove_input();
+            }
+        }
+    });
+
+    input.set_onchange(Some(on_change.as_ref().unchecked_ref()));
+    on_change.forget();
+
+    input.click();
+    Ok(rx)
+}
+
 /// Conteos que se muestran en la barra de estado.
 pub struct Stats {
     pub chars: usize,
@@ -565,9 +762,10 @@ impl Document {
             data.project_name = self.title();
             self.format.sanitize();
             data.format = self.format.clone();
-            match serde_json::to_vec_pretty(data) {
+            match encode_novel_bytes(data) {
                 Ok(bytes) => {
-                    match trigger_browser_download(&default_name, &bytes, "application/json") {
+                    match trigger_browser_download(&default_name, &bytes, "application/octet-stream")
+                    {
                         Ok(()) => {
                             self.dirty = false;
                             self.status = format!("Descargado: {default_name}");
@@ -578,7 +776,7 @@ impl Document {
                     }
                 }
                 Err(e) => {
-                    self.status = format!("Error al serializar .novel: {e}");
+                    self.status = format!("Error al codificar .novel: {e}");
                 }
             }
         }

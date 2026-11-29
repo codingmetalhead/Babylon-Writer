@@ -125,13 +125,13 @@ impl NovelEditor {
                 ));
                 self.view.characters.push(WorkbenchEntry::new(
                     1,
-                    "Character",
+                    lang.character_label(),
                     tr.default_protagonist.to_owned(),
                     character_sheet_template(1, lang),
                 ));
                 self.view.worldbuilding.push(WorkbenchEntry::new(
                     1,
-                    "Entry",
+                    lang.entry_label(),
                     tr.default_setting.to_owned(),
                     worldbuilding_template(1, lang),
                 ));
@@ -149,13 +149,13 @@ impl NovelEditor {
             ProjectTemplate::Worldbuilding => {
                 self.view.characters.push(WorkbenchEntry::new(
                     1,
-                    "Character",
+                    lang.character_label(),
                     tr.default_key_char.to_owned(),
                     character_sheet_template(1, lang),
                 ));
                 self.view.worldbuilding.push(WorkbenchEntry::new(
                     1,
-                    "Entry",
+                    lang.entry_label(),
                     tr.default_region.to_owned(),
                     worldbuilding_template(1, lang),
                 ));
@@ -282,13 +282,38 @@ impl NovelEditor {
                                                         )
                                                         .clicked()
                                                     {
-                                                        if let Some((path, data)) =
-                                                            self.doc.open_novel_dialog()
+                                                        #[cfg(target_arch = "wasm32")]
                                                         {
-                                                            self.push_recent(path);
-                                                            self.apply_project_data(data);
-                                                            self.view.start_screen =
-                                                                StartScreen::Editor;
+                                                            if self.doc.confirm_discard() {
+                                                                match crate::document::open_novel_web_dialog(
+                                                                    ctx,
+                                                                    &self.doc.format,
+                                                                ) {
+                                                                    Ok(rx) => {
+                                                                        self.web_open_rx = Some(rx);
+                                                                        self.doc.status =
+                                                                            "Seleccioná un archivo .novel..."
+                                                                                .into();
+                                                                    }
+                                                                    Err(e) => {
+                                                                        self.doc.status = format!(
+                                                                            "No se pudo abrir el selector: {e}"
+                                                                        );
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+
+                                                        #[cfg(not(target_arch = "wasm32"))]
+                                                        {
+                                                            if let Some((path, data)) =
+                                                                self.doc.open_novel_dialog()
+                                                            {
+                                                                self.push_recent(path);
+                                                                self.apply_project_data(data);
+                                                                self.view.start_screen =
+                                                                    StartScreen::Editor;
+                                                            }
                                                         }
                                                     }
                                                 },

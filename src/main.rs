@@ -6,6 +6,7 @@ mod document;
 mod fonts;
 mod i18n;
 mod novel_format;
+mod platform;
 mod settings;
 mod theme;
 mod ui;
