@@ -11,14 +11,12 @@ mod theme;
 mod ui;
 mod update;
 
-use eframe::egui;
-
 pub const SPLASH_SIZE: [f32; 2] = [520.0, 320.0];
 pub const NORMAL_SIZE: [f32; 2] = [1100.0, 760.0];
 
 #[cfg(not(target_arch = "wasm32"))]
 fn main() -> eframe::Result<()> {
-    let mut viewport = egui::ViewportBuilder::default()
+    let mut viewport = eframe::egui::ViewportBuilder::default()
         .with_title("Editor de Novelas Ligeras")
         .with_inner_size(SPLASH_SIZE)
         .with_min_inner_size([640.0, 420.0])
@@ -41,6 +39,8 @@ fn main() -> eframe::Result<()> {
 
 #[cfg(target_arch = "wasm32")]
 fn main() {
+    use wasm_bindgen::JsCast;
+
     console_error_panic_hook::set_once();
     let web_options = eframe::WebOptions::default();
 

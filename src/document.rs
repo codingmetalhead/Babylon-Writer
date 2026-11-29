@@ -1,21 +1,26 @@
+use crate::novel_format::NovelProjectData;
+use crate::settings::{Alignment, PageFormat};
+#[cfg(not(target_arch = "wasm32"))]
 use crate::{
     novel_format::{
         ensure_novel_extension, is_novel_path, read_novel_file, write_novel_file,
-        NovelProjectData, NOVEL_FORMAT_VERSION,
+        NOVEL_FORMAT_VERSION,
     },
-    settings::{Alignment, ChapterItem, OpenTab, PageFormat, ResourceItem, WorkbenchSection},
+    settings::{ChapterItem, OpenTab, ResourceItem, WorkbenchSection},
 };
-use std::{
-    env, fs, io,
-    ops::Range,
-    path::{Path, PathBuf},
-};
+#[cfg(target_arch = "wasm32")]
+use crate::novel_format::NOVEL_FORMAT_VERSION;
+use std::{ops::Range, path::PathBuf};
+#[cfg(not(target_arch = "wasm32"))]
+use std::{env, fs, io, path::Path};
 
 /// Línea que fuerza un salto de página.
 pub const PAGE_BREAK: &str = "===";
 
+#[cfg(not(target_arch = "wasm32"))]
 const RECENT_PROJECTS_FILE: &str = "recent_projects.json";
 
+#[cfg(not(target_arch = "wasm32"))]
 fn recent_projects_path() -> PathBuf {
     if let Ok(exe) = env::current_exe() {
         if let Some(dir) = exe.parent() {
@@ -27,35 +32,51 @@ fn recent_projects_path() -> PathBuf {
 
 /// Carga las rutas recientes guardadas en `recent_projects.json` y filtra las inexistentes.
 pub fn load_recent_projects() -> Vec<PathBuf> {
-    let path = recent_projects_path();
-    let Ok(content) = fs::read_to_string(&path) else {
-        return Vec::new();
-    };
-    let Ok(raw_paths) = serde_json::from_str::<Vec<String>>(&content) else {
-        return Vec::new();
-    };
-    let mut valid = Vec::new();
-    for p_str in raw_paths {
-        let p = PathBuf::from(p_str);
-        if p.exists() && !valid.contains(&p) {
-            valid.push(p);
-        }
-        if valid.len() >= 8 {
-            break;
-        }
+    #[cfg(target_arch = "wasm32")]
+    {
+        Vec::new()
     }
-    valid
+
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let path = recent_projects_path();
+        let Ok(content) = fs::read_to_string(&path) else {
+            return Vec::new();
+        };
+        let Ok(raw_paths) = serde_json::from_str::<Vec<String>>(&content) else {
+            return Vec::new();
+        };
+        let mut valid = Vec::new();
+        for p_str in raw_paths {
+            let p = PathBuf::from(p_str);
+            if p.exists() && !valid.contains(&p) {
+                valid.push(p);
+            }
+            if valid.len() >= 8 {
+                break;
+            }
+        }
+        valid
+    }
 }
 
 /// Guarda la lista de rutas recientes en `recent_projects.json`.
 pub fn save_recent_projects(paths: &[PathBuf]) {
-    let serialized: Vec<String> = paths
-        .iter()
-        .take(8)
-        .filter_map(|p| p.to_str().map(str::to_owned))
-        .collect();
-    if let Ok(json) = serde_json::to_string_pretty(&serialized) {
-        let _ = fs::write(recent_projects_path(), json);
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = paths;
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let serialized: Vec<String> = paths
+            .iter()
+            .take(8)
+            .filter_map(|p| p.to_str().map(str::to_owned))
+            .collect();
+        if let Ok(json) = serde_json::to_string_pretty(&serialized) {
+            let _ = fs::write(recent_projects_path(), json);
+        }
     }
 }
 
@@ -194,6 +215,7 @@ fn clean_text(text: &str) -> String {
         .join("\n")
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn format_path(path: &Path) -> PathBuf {
     let mut s = path.as_os_str().to_owned();
     s.push(".formato.json");
@@ -201,6 +223,7 @@ fn format_path(path: &Path) -> PathBuf {
 }
 
 /// Devuelve `<Nombre>.resources` junto al archivo del proyecto.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn resources_dir_for_project_path(project_path: Option<&Path>, project_name: &str) -> PathBuf {
     if let Some(p) = project_path {
         let stem = p
@@ -226,6 +249,7 @@ pub fn resources_dir_for_project_path(project_path: Option<&Path>, project_name:
 }
 
 /// Copia un archivo externo a `<Nombre>.resources\<archivo>` evitando colisiones de nombre.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn copy_resource_to_dir(source: &Path, resources_dir: &Path) -> io::Result<String> {
     fs::create_dir_all(resources_dir)?;
     let orig_name = source
@@ -253,6 +277,44 @@ pub fn copy_resource_to_dir(source: &Path, resources_dir: &Path) -> io::Result<S
     let dest = resources_dir.join(&candidate);
     fs::copy(source, &dest)?;
     Ok(candidate.to_string_lossy().into_owned())
+}
+
+#[cfg(target_arch = "wasm32")]
+fn trigger_browser_download(filename: &str, bytes: &[u8], mime: &str) -> Result<(), String> {
+    use wasm_bindgen::JsCast;
+
+    let window = web_sys::window().ok_or("No window available")?;
+    let document = window.document().ok_or("No document available")?;
+
+    let array = js_sys::Uint8Array::from(bytes);
+    let parts = js_sys::Array::new();
+    parts.push(&array.buffer());
+
+    let opts = web_sys::BlobPropertyBag::new();
+    opts.set_type(mime);
+
+    let blob = web_sys::Blob::new_with_u8_array_sequence_and_options(&parts, &opts)
+        .map_err(|_| "Failed to create Blob")?;
+    let url = web_sys::Url::create_object_url_with_blob(&blob)
+        .map_err(|_| "Failed to create object URL")?;
+
+    let anchor = document
+        .create_element("a")
+        .map_err(|_| "Failed to create anchor element")?
+        .dyn_into::<web_sys::HtmlAnchorElement>()
+        .map_err(|_| "Failed to cast anchor element")?;
+
+    anchor.set_href(&url);
+    anchor.set_download(filename);
+
+    let body = document.body().ok_or("No document body")?;
+    body.append_child(&anchor)
+        .map_err(|_| "Failed to append anchor")?;
+    anchor.click();
+    let _ = body.remove_child(&anchor);
+    let _ = web_sys::Url::revoke_object_url(&url);
+
+    Ok(())
 }
 
 /// Conteos que se muestran en la barra de estado.
@@ -285,9 +347,18 @@ impl Document {
     }
 
     pub fn resources_dir(&self) -> PathBuf {
-        resources_dir_for_project_path(self.path.as_deref(), &self.title())
+        #[cfg(target_arch = "wasm32")]
+        {
+            PathBuf::from("resources")
+        }
+
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            resources_dir_for_project_path(self.path.as_deref(), &self.title())
+        }
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn import_resource_file(&mut self, source: &Path) -> io::Result<ResourceItem> {
         let res_dir = self.resources_dir();
         let file_name = copy_resource_to_dir(source, &res_dir)?;
@@ -342,22 +413,50 @@ impl Document {
     }
 
     pub fn confirm_discard(&self) -> bool {
-        !self.dirty
-            || rfd::MessageDialog::new()
+        if !self.dirty {
+            return true;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            rfd::MessageDialog::new()
                 .set_title("Cambios sin guardar")
                 .set_description("Hay cambios sin guardar. ¿Descartarlos?")
                 .set_buttons(rfd::MessageButtons::YesNo)
                 .show()
                 == rfd::MessageDialogResult::Yes
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            web_sys::window()
+                .and_then(|w| {
+                    w.confirm_with_message("Hay cambios sin guardar. ¿Descartarlos?")
+                        .ok()
+                })
+                .unwrap_or(true)
+        }
     }
 
     pub fn confirm_delete(&self, label: &str) -> bool {
-        rfd::MessageDialog::new()
-            .set_title("Eliminar elemento")
-            .set_description(format!("¿Eliminar \"{label}\"? Esta acción no se puede deshacer."))
-            .set_buttons(rfd::MessageButtons::YesNo)
-            .show()
-            == rfd::MessageDialogResult::Yes
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            rfd::MessageDialog::new()
+                .set_title("Eliminar elemento")
+                .set_description(format!("¿Eliminar \"{label}\"? Esta acción no se puede deshacer."))
+                .set_buttons(rfd::MessageButtons::YesNo)
+                .show()
+                == rfd::MessageDialogResult::Yes
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            web_sys::window()
+                .and_then(|w| {
+                    w.confirm_with_message(&format!(
+                        "¿Eliminar \"{label}\"? Esta acción no se puede deshacer."
+                    ))
+                    .ok()
+                })
+                .unwrap_or(true)
+        }
     }
 
     pub fn new_doc(&mut self) {
@@ -375,44 +474,55 @@ impl Document {
     }
 
     pub fn open_novel_dialog(&mut self) -> Option<(PathBuf, NovelProjectData)> {
-        if !self.confirm_discard() {
-            return None;
+        #[cfg(target_arch = "wasm32")]
+        {
+            self.status =
+                "En web, cargá tu archivo desde el navegador para importarlo a la sesión.".into();
+            None
         }
-        let path = rfd::FileDialog::new()
-            .add_filter("Proyecto Novel (.novel)", &["novel"])
-            .add_filter("Texto heredado", &["txt", "md"])
-            .pick_file()?;
 
-        if is_novel_path(&path) {
-            match self.load_novel_project(path.clone()) {
-                Ok(data) => Some((path, data)),
-                Err(e) => {
-                    self.status = format!("No se pudo abrir .novel: {e}");
-                    None
-                }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            if !self.confirm_discard() {
+                return None;
             }
-        } else {
-            self.open_path(path.clone());
-            let title = self.format.header.clone();
-            let fallback = NovelProjectData {
-                version: NOVEL_FORMAT_VERSION,
-                project_name: self.title(),
-                format: self.format.clone(),
-                chapters: vec![ChapterItem::new(1, title, self.text.clone())],
-                characters: Vec::new(),
-                worldbuilding: Vec::new(),
-                resources: Vec::new(),
-                open_tabs: vec![OpenTab {
-                    section: WorkbenchSection::Story,
-                    index: 0,
-                }],
-                active_section: Some(WorkbenchSection::Story),
-                active_index: Some(0),
-            };
-            Some((path, fallback))
+            let path = rfd::FileDialog::new()
+                .add_filter("Proyecto Novel (.novel)", &["novel"])
+                .add_filter("Texto heredado", &["txt", "md"])
+                .pick_file()?;
+
+            if is_novel_path(&path) {
+                match self.load_novel_project(path.clone()) {
+                    Ok(data) => Some((path, data)),
+                    Err(e) => {
+                        self.status = format!("No se pudo abrir .novel: {e}");
+                        None
+                    }
+                }
+            } else {
+                self.open_path(path.clone());
+                let title = self.format.header.clone();
+                let fallback = NovelProjectData {
+                    version: NOVEL_FORMAT_VERSION,
+                    project_name: self.title(),
+                    format: self.format.clone(),
+                    chapters: vec![ChapterItem::new(1, title, self.text.clone())],
+                    characters: Vec::new(),
+                    worldbuilding: Vec::new(),
+                    resources: Vec::new(),
+                    open_tabs: vec![OpenTab {
+                        section: WorkbenchSection::Story,
+                        index: 0,
+                    }],
+                    active_section: Some(WorkbenchSection::Story),
+                    active_index: Some(0),
+                };
+                Some((path, fallback))
+            }
         }
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn load_novel_project(&mut self, path: PathBuf) -> io::Result<NovelProjectData> {
         let mut data = read_novel_file(&path)?;
         data.format.sanitize();
@@ -432,24 +542,61 @@ impl Document {
     }
 
     pub fn save_novel_project(&mut self, data: &mut NovelProjectData) {
-        match self.path.clone() {
-            Some(p) => self.write_novel_to(ensure_novel_extension(p), data),
-            None => self.save_novel_as(data),
+        #[cfg(target_arch = "wasm32")]
+        {
+            self.save_novel_as(data);
+        }
+
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            match self.path.clone() {
+                Some(p) => self.write_novel_to(ensure_novel_extension(p), data),
+                None => self.save_novel_as(data),
+            }
         }
     }
 
     pub fn save_novel_as(&mut self, data: &mut NovelProjectData) {
         let default_name = format!("{}.novel", self.title());
-        if let Some(raw_path) = rfd::FileDialog::new()
-            .add_filter("Proyecto Novel (.novel)", &["novel"])
-            .set_file_name(&default_name)
-            .save_file()
+
+        #[cfg(target_arch = "wasm32")]
         {
-            let target = ensure_novel_extension(raw_path);
-            self.write_novel_to(target, data);
+            data.version = NOVEL_FORMAT_VERSION;
+            data.project_name = self.title();
+            self.format.sanitize();
+            data.format = self.format.clone();
+            match serde_json::to_vec_pretty(data) {
+                Ok(bytes) => {
+                    match trigger_browser_download(&default_name, &bytes, "application/json") {
+                        Ok(()) => {
+                            self.dirty = false;
+                            self.status = format!("Descargado: {default_name}");
+                        }
+                        Err(e) => {
+                            self.status = format!("No se pudo descargar .novel: {e}");
+                        }
+                    }
+                }
+                Err(e) => {
+                    self.status = format!("Error al serializar .novel: {e}");
+                }
+            }
+        }
+
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            if let Some(raw_path) = rfd::FileDialog::new()
+                .add_filter("Proyecto Novel (.novel)", &["novel"])
+                .set_file_name(&default_name)
+                .save_file()
+            {
+                let target = ensure_novel_extension(raw_path);
+                self.write_novel_to(target, data);
+            }
         }
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     fn write_novel_to(&mut self, path: PathBuf, data: &mut NovelProjectData) {
         data.version = NOVEL_FORMAT_VERSION;
         data.project_name = self.title();
@@ -486,6 +633,7 @@ impl Document {
         }
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn open(&mut self) -> Option<PathBuf> {
         if !self.confirm_discard() {
             return None;
@@ -499,37 +647,47 @@ impl Document {
     }
 
     pub fn open_path(&mut self, path: PathBuf) {
-        if is_novel_path(&path) {
-            if let Ok(data) = self.load_novel_project(path) {
-                if let Some(ch) = data.chapters.first() {
-                    self.text = ch.text.clone();
-                    self.format.header = ch.title.clone();
-                }
-            }
-            return;
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = path;
+            self.status = "Abrir por ruta local no está disponible en web.".into();
         }
 
-        match fs::read_to_string(&path) {
-            Ok(t) => {
-                // Normaliza saltos de línea de Windows y quita el BOM.
-                self.text = t.trim_start_matches('\u{feff}').replace("\r\n", "\n");
-                self.format = fs::read_to_string(format_path(&path))
-                    .ok()
-                    .and_then(|s| serde_json::from_str(&s).ok())
-                    .unwrap_or_default();
-                self.format.sanitize();
-                self.project_name = path
-                    .file_stem()
-                    .and_then(|n| n.to_str())
-                    .map(str::to_owned);
-                self.path = Some(path);
-                self.dirty = false;
-                self.status = "Abierto".into();
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            if is_novel_path(&path) {
+                if let Ok(data) = self.load_novel_project(path) {
+                    if let Some(ch) = data.chapters.first() {
+                        self.text = ch.text.clone();
+                        self.format.header = ch.title.clone();
+                    }
+                }
+                return;
             }
-            Err(e) => self.status = format!("No se pudo abrir: {e}"),
+
+            match fs::read_to_string(&path) {
+                Ok(t) => {
+                    // Normaliza saltos de línea de Windows y quita el BOM.
+                    self.text = t.trim_start_matches('\u{feff}').replace("\r\n", "\n");
+                    self.format = fs::read_to_string(format_path(&path))
+                        .ok()
+                        .and_then(|s| serde_json::from_str(&s).ok())
+                        .unwrap_or_default();
+                    self.format.sanitize();
+                    self.project_name = path
+                        .file_stem()
+                        .and_then(|n| n.to_str())
+                        .map(str::to_owned);
+                    self.path = Some(path);
+                    self.dirty = false;
+                    self.status = "Abierto".into();
+                }
+                Err(e) => self.status = format!("No se pudo abrir: {e}"),
+            }
         }
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     fn write_to(&mut self, path: PathBuf) {
         if let Err(e) = fs::write(&path, &self.text) {
             self.status = format!("No se pudo guardar: {e}");
@@ -548,6 +706,7 @@ impl Document {
         }
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn save(&mut self) {
         match self.path.clone() {
             Some(p) => self.write_to(p),
@@ -555,6 +714,7 @@ impl Document {
         }
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn save_as(&mut self) {
         let default_name = format!("{}.txt", self.title());
         if let Some(path) = rfd::FileDialog::new()
@@ -567,22 +727,37 @@ impl Document {
         }
     }
 
-    /// Guarda una copia sin marcas, lista para publicar o pegar en otro sitio.
+    /// Guarda o descarga una copia sin marcas, lista para publicar o pegar en otro sitio.
     pub fn export_clean(&mut self) {
-        let Some(path) = rfd::FileDialog::new()
-            .add_filter("Texto", &["txt"])
-            .set_file_name(format!("{}-limpio.txt", self.title()))
-            .save_file()
-        else {
-            return;
-        };
-        if self.path.as_ref() == Some(&path) {
-            self.status = "Elige otro nombre para no sobrescribir el original".into();
-            return;
+        let clean = clean_text(&self.text);
+        let default_name = format!("{}-limpio.txt", self.title());
+
+        #[cfg(target_arch = "wasm32")]
+        {
+            match trigger_browser_download(&default_name, clean.as_bytes(), "text/plain;charset=utf-8")
+            {
+                Ok(()) => self.status = format!("Exportado: {default_name}"),
+                Err(e) => self.status = format!("No se pudo exportar: {e}"),
+            }
         }
-        self.status = match fs::write(&path, clean_text(&self.text)) {
-            Ok(()) => "Exportado".into(),
-            Err(e) => format!("No se pudo exportar: {e}"),
-        };
+
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let Some(path) = rfd::FileDialog::new()
+                .add_filter("Texto", &["txt"])
+                .set_file_name(default_name)
+                .save_file()
+            else {
+                return;
+            };
+            if self.path.as_ref() == Some(&path) {
+                self.status = "Elige otro nombre para no sobrescribir el original".into();
+                return;
+            }
+            self.status = match fs::write(&path, clean) {
+                Ok(()) => "Exportado".into(),
+                Err(e) => format!("No se pudo exportar: {e}"),
+            };
+        }
     }
 }

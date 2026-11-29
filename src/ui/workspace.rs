@@ -5,6 +5,7 @@ use crate::{
     theme::color,
 };
 use eframe::egui::{self, Frame, Id, Pos2, Sense, Stroke, TextEdit, ViewportBuilder, ViewportId};
+#[cfg(not(target_arch = "wasm32"))]
 use std::collections::HashMap;
 
 #[derive(Default, Clone)]
@@ -12,6 +13,7 @@ struct WorkspaceState {
     renaming_target: Option<(WorkbenchSection, usize)>,
     focus_rename_input: bool,
     rename_buf: String,
+    #[cfg(not(target_arch = "wasm32"))]
     thumb_textures: HashMap<String, egui::TextureHandle>,
 }
 
@@ -150,6 +152,7 @@ fn draw_branch_arrow(
     );
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn get_or_load_thumbnail<'a>(
     ctx: &egui::Context,
     state: &'a mut WorkspaceState,
@@ -329,15 +332,15 @@ pub fn show(
                     "WORKBENCH",
                     view,
                     false,
-                    |v| {
-                        v.workbench_floating = true;
+                    |view| {
+                        view.workbench_floating = true;
                         if let Some(p) = pointer_pos {
-                            v.workbench_pos = p - egui::vec2(70.0, 11.0);
+                            view.workbench_pos = p - egui::vec2(70.0, 11.0);
                         }
                     },
-                    |v| {
-                        v.show_workbench = false;
-                        v.workbench_floating = false;
+                    |view| {
+                        view.show_workbench = false;
+                        view.workbench_floating = false;
                     },
                 );
                 if header_resp.hovered() {
@@ -752,6 +755,7 @@ fn content(
                 egui::Button::new(egui::RichText::new("+").size(13.0).strong()).frame(false),
             );
             if btn.clicked() {
+                #[cfg(not(target_arch = "wasm32"))]
                 if let Some(files) = rfd::FileDialog::new().pick_files() {
                     for file in files {
                         if let Ok(item) = doc.import_resource_file(&file) {
@@ -760,6 +764,12 @@ fn content(
                             view.workspace_empty = false;
                         }
                     }
+                }
+                #[cfg(target_arch = "wasm32")]
+                {
+                    doc.status =
+                        "Importar recursos desde disco está disponible en la versión de escritorio."
+                            .into();
                 }
             }
             if btn.hovered() {
@@ -776,6 +786,7 @@ fn content(
     );
 
     if !view.resources.is_empty() {
+        #[cfg(not(target_arch = "wasm32"))]
         let res_dir = doc.resources_dir();
         ui.horizontal(|ui| {
             ui.add_space(26.0);
@@ -810,6 +821,7 @@ fn content(
                     }
                 }
 
+                #[cfg(not(target_arch = "wasm32"))]
                 if let Some(sel) = view.selected_resource {
                     if let Some(item) = view.resources.get(sel).cloned() {
                         if item.is_image {
@@ -846,7 +858,6 @@ fn content(
         );
     }
 
-    // Procesar eliminación confirmada con rfd.
     if let Some((sec, idx)) = delete_target {
         let label = match sec {
             WorkbenchSection::Story => view.chapters.get(idx).map(|c| c.display_name()),

@@ -456,6 +456,7 @@ dependencies = [
  "console_error_panic_hook",
  "eframe",
  "image",
+ "js-sys",
  "rfd",
  "serde",
  "serde_json",

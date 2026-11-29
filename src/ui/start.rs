@@ -73,7 +73,7 @@ impl NovelEditor {
     fn open_recent_entry(&mut self, path: PathBuf) {
         self.push_recent(path.clone());
         if is_novel_path(&path) {
-            if let Ok(data) = self.doc.load_novel_project(path) {
+            if let Ok(data) = crate::novel_format::read_novel_file(&path) {
                 self.apply_project_data(data);
                 self.view.start_screen = StartScreen::Editor;
             }

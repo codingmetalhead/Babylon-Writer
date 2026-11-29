@@ -1,15 +1,7 @@
 //! Comprueba en segundo plano si hay una versión nueva en GitHub Releases.
 
 use eframe::egui;
-use serde::Deserialize;
-use std::{
-    sync::mpsc::{self, Receiver},
-    thread,
-    time::Duration,
-};
-
-const API: &str = "https://api.github.com/repos/metalhead-code/novel-editor/releases/latest";
-const USER_AGENT: &str = "Babylon-Editor (https://github.com/metalhead-code/novel-editor)";
+use std::sync::mpsc::{self, Receiver};
 
 #[derive(Clone)]
 pub struct ReleaseNotice {
@@ -17,14 +9,23 @@ pub struct ReleaseNotice {
     pub html_url: String,
 }
 
-#[derive(Deserialize)]
+#[cfg(not(target_arch = "wasm32"))]
+const API: &str = "https://api.github.com/repos/metalhead-code/novel-editor/releases/latest";
+#[cfg(not(target_arch = "wasm32"))]
+const USER_AGENT: &str = "Babylon-Editor (https://github.com/metalhead-code/novel-editor)";
+
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(serde::Deserialize)]
 struct LatestRelease {
     tag_name: String,
     html_url: String,
 }
 
 /// Lanza la consulta en un hilo. Si está desactivada o falla, no envía nada.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn spawn_check(enabled: bool, ctx: egui::Context) -> Receiver<ReleaseNotice> {
+    use std::thread;
+
     let (tx, rx) = mpsc::channel();
     if !enabled {
         return rx;
@@ -40,7 +41,16 @@ pub fn spawn_check(enabled: bool, ctx: egui::Context) -> Receiver<ReleaseNotice>
     rx
 }
 
+#[cfg(target_arch = "wasm32")]
+pub fn spawn_check(_enabled: bool, _ctx: egui::Context) -> Receiver<ReleaseNotice> {
+    let (_tx, rx) = mpsc::channel();
+    rx
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 fn check_latest() -> Option<ReleaseNotice> {
+    use std::time::Duration;
+
     let agent = ureq::AgentBuilder::new()
         .timeout(Duration::from_secs(5))
         .user_agent(USER_AGENT)
@@ -69,9 +79,7 @@ pub fn is_ignored(version: &str, ignored: Option<&str>) -> bool {
 }
 
 pub fn normalize_version(s: &str) -> String {
-    s.trim()
-        .trim_start_matches(['v', 'V'])
-        .to_string()
+    s.trim().trim_start_matches(['v', 'V']).to_string()
 }
 
 fn parse_semver(s: &str) -> (u64, u64, u64) {
@@ -85,7 +93,16 @@ fn parse_semver(s: &str) -> (u64, u64, u64) {
 }
 
 pub fn open_url(url: &str) {
-    let _ = std::process::Command::new("explorer").arg(url).spawn();
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let _ = std::process::Command::new("explorer").arg(url).spawn();
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        if let Some(win) = web_sys::window() {
+            let _ = win.open_with_url_and_target(url, "_blank");
+        }
+    }
 }
 
 #[cfg(test)]
