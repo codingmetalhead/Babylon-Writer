@@ -19,6 +19,7 @@
 # index.html, Trunk.toml y los scripts no se publican.
 /*.ps1
 /index.html
+/dev_usage.md
 /Trunk.toml
 /source/favicon.ico
 /source/favicon.png
