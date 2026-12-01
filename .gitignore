@@ -17,7 +17,10 @@
 
 # Build web (Trunk) y despliegue: se quedan solo en local.
 # index.html, Trunk.toml y los scripts no se publican.
-/*.ps1
+# Los .ps1 se ignoran en cualquier carpeta, no solo en la raiz.
+*.ps1
+*.psm1
+*.psd1
 /index.html
 /dev_usage.md
 /Trunk.toml
@@ -46,9 +49,6 @@ installer_language.txt
 *.p12
 *.pfx
 *.log
-
-# Scripts con rutas absolutas personales
-/source/ico.ps1
 
 # El script del instalador se mantiene fuera del repo público.
 /installer/
