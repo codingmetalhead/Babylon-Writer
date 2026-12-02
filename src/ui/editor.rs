@@ -965,7 +965,19 @@ pub fn show_in(
             ui.painter().rect_filled(area, 0.0, workspace_bg);
             let x = area.center().x - m.page_w / 2.0;
             let top_y = area.top() + y_offset;
-            let text_origin = egui::pos2(x + m.left, top_y + PAGE_GAP + m.top);
+
+            let first_rect =
+                Rect::from_min_size(egui::pos2(x, top_y + PAGE_GAP), egui::vec2(m.page_w, m.page_h));
+            let first_has_header = chapter_map.contains_key(&0) || show_default_first;
+            let first_zones = compute_zones(
+                first_rect,
+                m,
+                first_has_header,
+                show_subtitle,
+                show_footer,
+            );
+            let canvas_top_offset = (first_zones.canvas_rect.top() - first_rect.top()).max(0.0);
+            let text_origin = egui::pos2(x + m.left, top_y + PAGE_GAP + canvas_top_offset);
 
             if !notes_hovered(&ctx) {
                 background.context_menu(|ui| {
@@ -1076,10 +1088,12 @@ pub fn show_in(
 
             // 3. Canvas principal donde va el texto del documento.
             let pad = PAD as f32;
-            let height = (count - 1) as f32 * (m.page_h + PAGE_GAP) + m.text_h;
+            let page_canvas_h = first_zones.canvas_rect.height().max(1.0);
+            let stride = m.page_h + PAGE_GAP;
+            let total_canvas_h = (count.saturating_sub(1) as f32) * stride + page_canvas_h;
             let text_rect = Rect::from_min_size(
-                egui::pos2(x + m.left - pad, top_y + PAGE_GAP + m.top - pad),
-                egui::vec2(m.text_w + 4.0 * pad, height + 2.0 * pad),
+                egui::pos2(x + m.left - pad, top_y + PAGE_GAP + canvas_top_offset - pad),
+                egui::vec2(m.text_w + 2.0 * pad, total_canvas_h + 2.0 * pad),
             );
 
             // Ctrl+A: seleccionar todo el documento en el panel que tiene el foco.
@@ -1134,7 +1148,7 @@ pub fn show_in(
                             .id(editor_id(pane))
                             .frame(false)
                             .margin(Margin::symmetric(PAD, PAD))
-                            .desired_width(m.text_w + 2.0 * pad)
+                            .desired_width(m.text_w)
                             .lock_focus(true)
                             .layouter(&mut layouter),
                     );
