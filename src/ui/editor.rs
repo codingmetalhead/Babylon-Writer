@@ -4,7 +4,7 @@ use super::{
 };
 use crate::{
     document::{parse_resource_line, split_marker, Document, Inline, PAGE_BREAK},
-    settings::{Alignment, ViewSettings, WorkbenchSection, PX_PER_MM},
+    settings::{Alignment, ImagePlacement, StickyNote, ViewSettings, WorkbenchSection, PX_PER_MM},
     theme::color,
 };
 use eframe::egui::{
@@ -139,6 +139,260 @@ fn editor_id(pane: usize) -> Id {
     Id::new(("editor_principal", pane))
 }
 
+/// ¿El usuario acaba de escribir un separador de palabra o de línea?
+fn typed_word_boundary(ui: &egui::Ui) -> bool {
+    ui.input(|i| {
+        i.events.iter().any(|ev| match ev {
+            egui::Event::Key {
+                key,
+                pressed: true,
+                ..
+            } => matches!(key, egui::Key::Enter | egui::Key::Space),
+            egui::Event::Text(t) | egui::Event::Paste(t) => {
+                t.chars().any(char::is_whitespace)
+            }
+            _ => false,
+        })
+    })
+}
+
+/// Crea un punto de deshacer en el estado actual. egui agrupa todo el texto
+/// escrito sin pausas en un único paso; al marcar cada palabra/línea, Ctrl+Z
+/// retrocede de a poco en lugar de borrar la frase completa.
+fn push_undo_point(ctx: &Context, id: Id, text: &str) {
+    let Some(mut state) = TextEdit::load_state(ctx, id) else {
+        return;
+    };
+    let Some(range) = state.cursor.char_range() else {
+        return;
+    };
+    let mut undoer = state.undoer();
+    undoer.add_undo(&(range, text.to_owned()));
+    state.set_undoer(undoer);
+    state.store(ctx, id);
+}
+
+fn push_editor_undo_point(ctx: &Context, text: &str, pane: usize) {
+    push_undo_point(ctx, editor_id(pane), text);
+}
+
+/// Carga (y cachea) la imagen destacada de la hoja.
+#[cfg(not(target_arch = "wasm32"))]
+fn illustration_texture(ctx: &Context, path: &std::path::Path) -> Option<egui::TextureHandle> {
+    let id = egui::Id::new(("page_illustration", path.to_string_lossy().to_string()));
+    if let Some(tex) = ctx.data(|d| d.get_temp::<egui::TextureHandle>(id)) {
+        return Some(tex);
+    }
+    let dyn_img = image::open(path).ok()?;
+    let img = dyn_img.thumbnail(1024, 1024).to_rgba8();
+    let (w, h) = img.dimensions();
+    let color_img = egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &img);
+    let tex = ctx.load_texture(
+        format!("page_illustration_{}", path.display()),
+        color_img,
+        egui::TextureOptions::LINEAR,
+    );
+    ctx.data_mut(|d| d.insert_temp(id, tex.clone()));
+    Some(tex)
+}
+
+/// Geometría de la imagen destacada. La posición exacta la decide el maquetador
+/// a partir del párrafo anclado; aquí solo se calculan el tamaño y la textura.
+struct IllustrationGeom {
+    full_page: bool,
+    texture: Option<egui::TextureHandle>,
+    spec: Option<layout::IllustrationSpec>,
+}
+
+impl IllustrationGeom {
+    fn none() -> Self {
+        Self {
+            full_page: false,
+            texture: None,
+            spec: None,
+        }
+    }
+}
+
+fn illustration_geometry(
+    ctx: &Context,
+    format: &crate::settings::PageFormat,
+    anchor: Option<crate::settings::ImageAnchor>,
+    m: Metrics,
+    res_dir: &std::path::Path,
+) -> IllustrationGeom {
+    let Some(file) = format.illustration.as_deref() else {
+        return IllustrationGeom::none();
+    };
+    let full_page = format.image_placement.is_full_page();
+    // Sin ancla explícita solo se muestra si un proyecto viejo traía una
+    // posición fija; en ese caso empieza arriba a la derecha.
+    let anchor = match anchor {
+        Some(a) => Some(a),
+        None if !full_page && format.image_placement != ImagePlacement::None => {
+            Some(crate::settings::ImageAnchor {
+                paragraph: 0,
+                line: 0,
+                right: true,
+            })
+        }
+        None => None,
+    };
+    if !full_page && anchor.is_none() {
+        return IllustrationGeom::none();
+    }
+    #[cfg(target_arch = "wasm32")]
+    let _ = (ctx, res_dir, file);
+
+    #[cfg(not(target_arch = "wasm32"))]
+    let texture = illustration_texture(ctx, &res_dir.join(file));
+    #[cfg(target_arch = "wasm32")]
+    let texture: Option<egui::TextureHandle> = None;
+
+    let Some(texture) = texture else {
+        return IllustrationGeom::none();
+    };
+    let size = texture.size_vec2();
+    if size.x <= 0.0 || size.y <= 0.0 {
+        return IllustrationGeom::none();
+    }
+    let aspect = size.y / size.x;
+
+    if full_page {
+        return IllustrationGeom {
+            full_page: true,
+            texture: Some(texture),
+            spec: None,
+        };
+    }
+
+    let pct = (format.image_scale / 100.0).clamp(0.15, 0.7);
+    let max_h = (m.text_h * 0.75).max(24.0);
+    let mut w = (m.text_w * pct).max(40.0);
+    let mut h = w * aspect;
+    if h > max_h {
+        h = max_h;
+        w = h / aspect;
+    }
+    w = w.min((m.text_w * 0.7).max(40.0));
+
+    let anchor = anchor.expect("ancla comprobada arriba");
+    let gap = 5.0 * m.scale / PX_PER_MM;
+    IllustrationGeom {
+        full_page: false,
+        texture: Some(texture),
+        spec: Some(layout::IllustrationSpec {
+            paragraph: anchor.paragraph,
+            line: anchor.line,
+            right: anchor.right,
+            w,
+            h,
+            gap,
+        }),
+    }
+}
+
+/// Mapa estable de filas: párrafo, línea visual y rectángulo.
+fn row_map(galley: &eframe::egui::Galley) -> Vec<(usize, usize, Rect)> {
+    let mut out = Vec::with_capacity(galley.rows.len());
+    let mut paragraph = 0usize;
+    let mut line = 0usize;
+    for row in &galley.rows {
+        out.push((paragraph, line, row.rect));
+        if row.ends_with_newline {
+            paragraph += 1;
+            line = 0;
+        } else {
+            line += 1;
+        }
+    }
+    out
+}
+
+/// Párrafo y fila más cercanos a una altura, usando un mapa fijo para que el
+/// ancla no oscile mientras el texto se reacomoda.
+fn anchor_from_rows(rows: &[(usize, usize, Rect)], y: f32) -> (usize, usize) {
+    let mut best = (f32::MAX, 0usize, 0usize);
+    for &(paragraph, line, rect) in rows {
+        let d = if y < rect.top() {
+            rect.top() - y
+        } else if y > rect.bottom() {
+            y - rect.bottom()
+        } else {
+            0.0
+        };
+        if d < best.0 {
+            best = (d, paragraph, line);
+        }
+    }
+    (best.1, best.2)
+}
+
+/// Rectángulos (en coordenadas de la galley) del subrayado de un rango de
+/// caracteres. Los saltos de línea no generan subrayado.
+fn underline_segments(galley: &eframe::egui::Galley, start: usize, end: usize) -> Vec<Rect> {
+    let mut out = Vec::new();
+    if end <= start {
+        return out;
+    }
+    let mut idx = 0usize;
+    for row in &galley.rows {
+        let row_len = row.glyphs.len();
+        let row_start = idx;
+        let row_end = idx + row_len;
+        let s = start.max(row_start);
+        let e = end.min(row_end);
+        if e > s && !row.glyphs.is_empty() {
+            let x0 = row.glyphs[s - row_start].pos.x;
+            let x1 = row.glyphs[e - row_start - 1].max_x();
+            let y = row.rect.bottom() - 1.0;
+            out.push(Rect::from_min_max(
+                egui::pos2(x0, y - 2.0),
+                egui::pos2(x1.max(x0), y + 1.5),
+            ));
+        }
+        idx = row_end + usize::from(row.ends_with_newline);
+        if idx >= end {
+            break;
+        }
+    }
+    out
+}
+
+/// Rango de caracteres que cubre el comentario. Si el texto cambió y el rango
+/// guardado ya no coincide, se busca la cita dentro del documento.
+fn note_char_range(text: &str, note: &StickyNote) -> Option<(usize, usize)> {
+    let len = text.chars().count();
+    if note.sel_end > note.sel_start && note.sel_end <= len {
+        let a = byte_at(text, note.sel_start);
+        let b = byte_at(text, note.sel_end);
+        if text[a..b].trim() == note.quote.trim() {
+            return Some((note.sel_start, note.sel_end));
+        }
+    }
+    let quote = note.quote.trim();
+    if quote.is_empty() {
+        return None;
+    }
+    let byte = text.find(quote)?;
+    let start = text[..byte].chars().count();
+    Some((start, start + quote.chars().count()))
+}
+
+/// Dibuja la textura cubriendo por completo `rect` (recorta lo que sobra).
+fn paint_cover(painter: &Painter, texture: &egui::TextureHandle, rect: Rect) {
+    let size = texture.size_vec2();
+    if size.x <= 0.0 || size.y <= 0.0 || rect.width() <= 0.0 || rect.height() <= 0.0 {
+        return;
+    }
+    let scale = (rect.width() / size.x).max(rect.height() / size.y);
+    let draw = size * scale;
+    let dx = (draw.x - rect.width()) / (2.0 * draw.x);
+    let dy = (draw.y - rect.height()) / (2.0 * draw.y);
+    let uv = Rect::from_min_max(egui::pos2(dx, dy), egui::pos2(1.0 - dx, 1.0 - dy));
+    painter.image(texture.id(), rect, uv, Color32::WHITE);
+}
+
 /// Selección actual en posiciones de carácter (inicio, fin).
 fn selection(ctx: &Context, text: &str, pane: usize) -> (usize, usize) {
     let len = text.chars().count();
@@ -149,6 +403,40 @@ fn selection(ctx: &Context, text: &str, pane: usize) -> (usize, usize) {
             (a.min(b), a.max(b))
         })
         .unwrap_or((len, len))
+}
+
+/// Última selección no vacía del panel. El clic derecho colapsa la selección
+/// del `TextEdit`; la guardamos para no perderla al abrir el menú.
+fn last_selection(ctx: &Context, pane: usize) -> Option<(usize, usize)> {
+    ctx.data(|d| d.get_temp::<(usize, usize)>(Id::new(("last_selection", pane))))
+}
+
+fn store_last_selection(ctx: &Context, pane: usize, sel: (usize, usize)) {
+    ctx.data_mut(|d| d.insert_temp(Id::new(("last_selection", pane)), sel));
+}
+
+fn clear_last_selection(ctx: &Context, pane: usize) {
+    ctx.data_mut(|d| d.remove_temp::<(usize, usize)>(Id::new(("last_selection", pane))));
+}
+
+/// Si el puntero está sobre un papelito, el menú contextual de la hoja no debe
+/// abrirse (deja el clic derecho para la nota).
+fn notes_hovered(ctx: &Context) -> bool {
+    ctx.data(|d| d.get_temp::<bool>(Id::new("sticky_note_hover")).unwrap_or(false))
+}
+
+/// Selección efectiva: la actual o, si el clic derecho la colapsó, la última
+/// que hubo en el panel.
+fn effective_selection(ctx: &Context, text: &str, pane: usize) -> (usize, usize) {
+    let sel = selection(ctx, text, pane);
+    if sel.0 != sel.1 {
+        sel
+    } else {
+        let len = text.chars().count();
+        last_selection(ctx, pane)
+            .map(|(a, b)| (a.min(len), b.min(len)))
+            .unwrap_or(sel)
+    }
 }
 
 fn set_selection(ctx: &Context, start: usize, end: usize, pane: usize) {
@@ -489,6 +777,9 @@ fn draw_editable_band(
         )
         .inner;
 
+    if resp.has_focus() && typed_word_boundary(ui) {
+        push_undo_point(ui.ctx(), id, text);
+    }
     if resp.changed() {
         *dirty = true;
     }
@@ -506,7 +797,7 @@ fn draw_page_context_menu(
     pane: usize,
     resource_md: Option<&str>,
 ) {
-    let (start, end) = selection(ctx, &doc.text, pane);
+    let (start, end) = effective_selection(ctx, &doc.text, pane);
     let has_sel = start != end;
 
     if ui.button("Copiar").clicked() {
@@ -532,6 +823,13 @@ fn draw_page_context_menu(
         } else {
             ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaste);
         }
+        ui.close_menu();
+    }
+
+    if ui.button("Seleccionar todo").clicked() {
+        let total = doc.text.chars().count();
+        set_selection(ctx, 0, total, pane);
+        store_last_selection(ctx, pane, (0, total));
         ui.close_menu();
     }
 
@@ -582,13 +880,20 @@ pub fn show_in(
     let panel_h = ui.available_height().max(1.0);
     let panel_w = ui.available_width().max(1.0);
 
+    // Espacio lateral para los papelitos cuando hay notas visibles.
+    let notes_rail = if view.show_notes_on_page && !view.sticky_notes.is_empty() {
+        240.0
+    } else {
+        0.0
+    };
+
     if view.fit {
         let natural_h = (doc.format.height * PX_PER_MM).max(1.0);
         let natural_w = (doc.format.width * PX_PER_MM).max(1.0);
         let v_margin = (panel_h * 0.08).clamp(16.0, VERTICAL_BREATHING_MARGIN);
         let h_margin = (panel_w * 0.14).clamp(28.0, HORIZONTAL_BREATHING_MARGIN);
         let avail_h = (panel_h - v_margin).max(60.0);
-        let avail_w = (panel_w - h_margin).max(60.0);
+        let avail_w = (panel_w - h_margin - notes_rail).max(60.0);
         let zoom_h = avail_h / natural_h;
         let zoom_w = avail_w / natural_w;
         view.zoom = zoom_h.min(zoom_w).clamp(0.2, 3.0);
@@ -619,7 +924,14 @@ pub fn show_in(
 
             let _ = handle_resource_line_deletion(&ctx, doc, pane);
 
-            let (galley, count, resource_placements) = layout::layout(
+            let preview_id = Id::new(("illustration_preview", pane));
+            let preview = ctx.data(|d| d.get_temp::<crate::settings::ImageAnchor>(preview_id));
+            let anchor = preview.or(doc.format.image_anchor);
+            let illustration =
+                illustration_geometry(&ctx, &format, anchor, m, &res_dir);
+            let start_page = usize::from(illustration.full_page);
+
+            let (galley, count, resource_placements, placed_image) = layout::layout(
                 ui,
                 &doc.text,
                 &format,
@@ -628,6 +940,8 @@ pub fn show_in(
                 bold.clone(),
                 ink,
                 Some(&res_dir),
+                start_page,
+                illustration.spec,
             );
             let _ = &galley;
             pages = count;
@@ -643,7 +957,8 @@ pub fn show_in(
             };
 
             let area_size = egui::vec2(
-                ui.available_width().max(m.page_w + 2.0 * PAGE_GAP),
+                ui.available_width()
+                    .max(m.page_w + 2.0 * PAGE_GAP + notes_rail),
                 content_h.max(panel_h),
             );
             let (area, background) = ui.allocate_exact_size(area_size, Sense::click());
@@ -652,9 +967,11 @@ pub fn show_in(
             let top_y = area.top() + y_offset;
             let text_origin = egui::pos2(x + m.left, top_y + PAGE_GAP + m.top);
 
-            background.context_menu(|ui| {
-                draw_page_context_menu(ui, &ctx, doc, pane, resource_md.as_deref());
-            });
+            if !notes_hovered(&ctx) {
+                background.context_menu(|ui| {
+                    draw_page_context_menu(ui, &ctx, doc, pane, resource_md.as_deref());
+                });
+            }
 
             for page in 0..count {
                 let y = top_y + PAGE_GAP + page as f32 * (m.page_h + PAGE_GAP);
@@ -678,7 +995,7 @@ pub fn show_in(
                         show_footer,
                     );
 
-                    if has_chapter_header {
+                    if has_chapter_header && !(illustration.full_page && page == 0) {
                         let dirty = &mut doc.dirty;
                         let tr = view.language.tr();
                         let title_hint = if page == 0 {
@@ -764,6 +1081,30 @@ pub fn show_in(
                 egui::pos2(x + m.left - pad, top_y + PAGE_GAP + m.top - pad),
                 egui::vec2(m.text_w + 4.0 * pad, height + 2.0 * pad),
             );
+
+            // Ctrl+A: seleccionar todo el documento en el panel que tiene el foco.
+            // Lo hacemos explícito porque el `TextEdit` no siempre lo aplica con
+            // el layout personalizado.
+            if ctx.memory(|m| m.has_focus(editor_id(pane)))
+                && ctx.input(|i| i.modifiers.command && i.key_pressed(egui::Key::A))
+            {
+                let total = doc.text.chars().count();
+                set_selection(&ctx, 0, total, pane);
+                store_last_selection(&ctx, pane, (0, total));
+                ctx.input_mut(|i| {
+                    i.events.retain(|ev| {
+                        !matches!(
+                            ev,
+                            egui::Event::Key {
+                                key: egui::Key::A,
+                                pressed: true,
+                                ..
+                            }
+                        )
+                    });
+                });
+            }
+
             let mut layouter = |ui: &egui::Ui, text: &str, _wrap: f32| {
                 layout::layout(
                     ui,
@@ -774,12 +1115,20 @@ pub fn show_in(
                     bold.clone(),
                     ink,
                     Some(&res_dir),
+                    start_page,
+                    illustration.spec,
                 )
                 .0
             };
             let response = ui
                 .allocate_new_ui(UiBuilder::new().max_rect(text_rect), |ui| {
                     ui.visuals_mut().text_cursor.stroke = Stroke::new(2.0_f32, ink);
+                    // Antes de que el `TextEdit` procese el clic derecho (que
+                    // colapsa la selección), recordamos la que había.
+                    let sel_before = selection(&ctx, &doc.text, pane);
+                    if sel_before.0 != sel_before.1 {
+                        store_last_selection(&ctx, pane, sel_before);
+                    }
                     let te_resp = ui.add(
                         TextEdit::multiline(&mut doc.text)
                             .id(editor_id(pane))
@@ -790,16 +1139,338 @@ pub fn show_in(
                             .layouter(&mut layouter),
                     );
                     te_resp.context_menu(|ui| {
+                        if notes_hovered(&ctx) {
+                            return;
+                        }
                         draw_page_context_menu(ui, &ctx, doc, pane, resource_md.as_deref());
+                        let (start, end) = effective_selection(&ctx, &doc.text, pane);
+                        if start != end && ui.button(view.language.tr().editor_comment).clicked() {
+                            let (a, b) = (byte_at(&doc.text, start), byte_at(&doc.text, end));
+                            let quote = doc.text[a..b].trim().to_owned();
+                            if !quote.is_empty() {
+                                let r = galley.pos_from_ccursor(CCursor::new(start));
+                                let stride = m.page_h + PAGE_GAP;
+                                let page = if stride > 1.0 {
+                                    (r.center().y / stride).floor().max(0.0) as usize
+                                } else {
+                                    0
+                                };
+                                let page = page.min(count.saturating_sub(1));
+                                let page_rel = r.center().y - page as f32 * stride;
+                                let nx = (m.left + r.center().x) / m.page_w.max(1.0);
+                                // `r` está referido al área de texto: hay que sumar
+                                // el margen superior de la hoja para que el pin caiga
+                                // justo sobre el renglón elegido.
+                                let ny = (m.top + page_rel) / m.page_h.max(1.0);
+                                crate::ui::notes::add_comment(
+                                    view, page, nx, ny, quote, start, end,
+                                );
+                                view.show_notes = true;
+                            }
+                            ui.close_menu();
+                        }
                     });
                     te_resp
                 })
                 .inner;
 
+            // El clic derecho colapsa la selección del `TextEdit`. Si había una
+            // selección, la restauramos para que el resaltado no desaparezca.
+            let sel_after = selection(&ctx, &doc.text, pane);
+            if sel_after.0 == sel_after.1 {
+                let secondary = ctx.input(|i| {
+                    i.pointer.secondary_pressed() || i.pointer.secondary_clicked()
+                });
+                let primary =
+                    ctx.input(|i| i.pointer.primary_pressed() || i.pointer.primary_clicked());
+                if secondary {
+                    if let Some((s, e)) = last_selection(&ctx, pane) {
+                        let len = doc.text.chars().count();
+                        set_selection(&ctx, s.min(len), e.min(len), pane);
+                        ctx.request_repaint();
+                    }
+                } else if primary {
+                    // Un clic izquierdo sin arrastrar sí coloca el cursor:
+                    // descartamos la selección recordada.
+                    clear_last_selection(&ctx, pane);
+                }
+            }
+
             layout::paint_resource_images(ui, text_origin, m, &resource_placements, &res_dir);
+
+            if let Some(texture) = &illustration.texture {
+                if illustration.full_page {
+                    let cover = Rect::from_min_size(
+                        egui::pos2(x, top_y + PAGE_GAP),
+                        egui::vec2(m.page_w, m.page_h),
+                    );
+                    paint_cover(ui.painter(), texture, cover);
+                }
+            }
+
+            // Imagen anclada a un párrafo: se coloca donde la dejó el maquetador
+            // y se puede arrastrar a otro párrafo o al otro lado.
+            if let (Some(texture), Some(placed)) = (&illustration.texture, placed_image) {
+                let stride = m.page_h + PAGE_GAP;
+                let target = placed.rect.translate(egui::vec2(
+                    text_origin.x,
+                    text_origin.y + placed.page as f32 * stride,
+                ));
+                let resp = ui.interact(
+                    target,
+                    Id::new(("illustration_drag", pane)),
+                    Sense::click_and_drag(),
+                );
+
+                // Suavizado: mientras se arrastra, el dibujo se acerca al
+                // destino en vez de saltar de un renglón a otro.
+                let smooth_id = Id::new(("illustration_smooth", pane));
+                let previous: Rect =
+                    ctx.data(|d| d.get_temp::<Rect>(smooth_id)).unwrap_or(target);
+                let draw_rect = if resp.dragged() {
+                    let dt = ui.input(|i| i.stable_dt).clamp(0.001, 0.1);
+                    let k = 1.0 - (-dt * 24.0).exp();
+                    let lerp = |a: f32, b: f32| a + (b - a) * k;
+                    let r = Rect::from_min_max(
+                        egui::pos2(
+                            lerp(previous.min.x, target.min.x),
+                            lerp(previous.min.y, target.min.y),
+                        ),
+                        egui::pos2(
+                            lerp(previous.max.x, target.max.x),
+                            lerp(previous.max.y, target.max.y),
+                        ),
+                    );
+                    let done = (r.min - target.min).length() < 0.3
+                        && (r.max - target.max).length() < 0.3;
+                    if !done {
+                        ui.ctx().request_repaint();
+                    }
+                    r
+                } else {
+                    target
+                };
+                ctx.data_mut(|d| d.insert_temp(smooth_id, draw_rect));
+
+                ui.painter().image(
+                    texture.id(),
+                    draw_rect,
+                    Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                    Color32::WHITE,
+                );
+
+                if resp.hovered() {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
+                }
+                if resp.hovered() || resp.dragged() {
+                    let color = ui.visuals().selection.stroke.color;
+                    let width = if resp.dragged() { 2.0 } else { 1.0 };
+                    ui.painter().rect_stroke(
+                        draw_rect,
+                        3.0,
+                        Stroke::new(width, color),
+                        StrokeKind::Inside,
+                    );
+                }
+
+                resp.context_menu(|ui| {
+                    if ui
+                        .button(view.language.tr().page_image_delete)
+                        .clicked()
+                    {
+                        doc.format.illustration = None;
+                        doc.format.image_anchor = None;
+                        doc.format.image_placement = ImagePlacement::None;
+                        doc.dirty = true;
+                        ctx.data_mut(|d| {
+                            d.remove::<crate::settings::ImageAnchor>(preview_id);
+                        });
+                        ui.close_menu();
+                    }
+                });
+
+                let rows_id = Id::new(("illustration_rows", pane));
+                let grab_id = Id::new(("illustration_grab", pane));
+                if resp.drag_started() {
+                    if let Some(p) = ui.input(|i| i.pointer.interact_pos()) {
+                        // Guardar dónde se agarró la imagen para que el borde
+                        // no salte al puntero al empezar a arrastrar.
+                        ctx.data_mut(|d| d.insert_temp(grab_id, p - target.min));
+                    }
+                    ctx.data_mut(|d| d.insert_temp(rows_id, row_map(&galley)));
+                }
+
+                if resp.dragged() {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+                    if let Some(rows) =
+                        ctx.data(|d| d.get_temp::<Vec<(usize, usize, Rect)>>(rows_id))
+                    {
+                        let offset = ctx
+                            .data(|d| d.get_temp::<egui::Vec2>(grab_id))
+                            .unwrap_or_default();
+                        if let Some(p) = ui.input(|i| i.pointer.interact_pos()) {
+                            // Posición que tendría la esquina superior izquierda
+                            // si la imagen siguiera al mouse sin reajustarse.
+                            let desired = p - offset;
+                            let local_y = desired.y - text_origin.y;
+                            let (paragraph, line) = anchor_from_rows(&rows, local_y);
+                            let center_x =
+                                (desired.x - text_origin.x) + placed.rect.width() * 0.5;
+                            let right = center_x >= m.text_w * 0.5;
+                            ctx.data_mut(|d| {
+                                d.insert_temp(
+                                    preview_id,
+                                    crate::settings::ImageAnchor {
+                                        paragraph,
+                                        line,
+                                        right,
+                                    },
+                                )
+                            });
+                        }
+                    }
+                }
+
+                if resp.drag_stopped() {
+                    if let Some(a) =
+                        ctx.data(|d| d.get_temp::<crate::settings::ImageAnchor>(preview_id))
+                    {
+                        doc.format.image_anchor = Some(a);
+                        doc.format.image_placement = ImagePlacement::Center;
+                        doc.dirty = true;
+                    }
+                    ctx.data_mut(|d| {
+                        d.remove::<crate::settings::ImageAnchor>(preview_id);
+                        d.remove::<Vec<(usize, usize, Rect)>>(rows_id);
+                        d.remove::<egui::Vec2>(grab_id);
+                    });
+                }
+            }
+
+            // Subrayado del texto comentado: clic para resaltar su nota.
+            if view.show_notes_on_page {
+                let section = view.active_section;
+                let index = view.active_index;
+                let notes: Vec<(u64, usize, usize)> = view
+                    .sticky_notes
+                    .iter()
+                    .filter(|n| n.belongs_to(section, index) && !n.quote.trim().is_empty())
+                    .filter_map(|n| {
+                        note_char_range(&doc.text, n)
+                            .map(|(s, e)| (n.id, s, e))
+                            .filter(|&(_, s, e)| e > s)
+                    })
+                    .collect();
+
+                let mut clicked_note: Option<u64> = None;
+                for (id, start, end) in notes {
+                    for (seg_i, seg) in underline_segments(&galley, start, end)
+                        .into_iter()
+                        .enumerate()
+                    {
+                        let full = seg.translate(text_origin.to_vec2());
+                        let hit = Rect::from_min_max(
+                            egui::pos2(full.left() - 2.0, full.top() - 2.0),
+                            egui::pos2(full.right() + 2.0, full.bottom() + 4.0),
+                        );
+                        let resp = ui.interact(
+                            hit,
+                            Id::new(("note_underline", id, seg_i)),
+                            Sense::click(),
+                        );
+                        let hovered = resp.hovered();
+                        let ink = if hovered {
+                            Color32::from_rgb(64, 88, 112)
+                        } else {
+                            Color32::from_rgb(108, 122, 138)
+                        };
+                        ui.painter().line_segment(
+                            [
+                                egui::pos2(full.left(), full.bottom() - 1.0),
+                                egui::pos2(full.right(), full.bottom() - 1.0),
+                            ],
+                            Stroke::new(if hovered { 2.0_f32 } else { 1.3_f32 }, ink),
+                        );
+                        if hovered {
+                            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                        }
+                        if resp.clicked() {
+                            clicked_note = Some(id);
+                        }
+                    }
+                }
+
+                if let Some(id) = clicked_note {
+                    if let Some(pos) = view.sticky_notes.iter().position(|n| n.id == id) {
+                        let d = view
+                            .sticky_notes
+                            .iter()
+                            .map(|n| n.depth)
+                            .fold(0.0_f32, f32::max)
+                            + 1.0;
+                        view.sticky_notes[pos].depth = d;
+                        crate::ui::notes::set_selected(&ctx, id);
+                        view.show_notes = true;
+                        ctx.request_repaint();
+                    }
+                }
+            }
+
+            // Notas adhesivas del ítem activo (se pueden ocultar desde Ver).
+            if view.show_notes_on_page {
+                crate::ui::notes::paint_page_notes(
+                    ui,
+                    view,
+                    x,
+                    top_y,
+                    m.page_w,
+                    m.page_h,
+                    PAGE_GAP,
+                    count,
+                );
+            } else {
+                ctx.data_mut(|d| d.insert_temp(Id::new("sticky_note_hover"), false));
+            }
+
+            // Modo colocación: el próximo clic pega una nota en ese punto.
+            if view.notes_placing {
+                let resp = ui.interact(area, Id::new(("notes_place", pane)), Sense::click());
+                if resp.hovered() {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
+                }
+                if resp.clicked() {
+                    if let Some(p) = resp.interact_pointer_pos() {
+                        let stride_p = m.page_h + PAGE_GAP;
+                        let rel = p.y - (top_y + PAGE_GAP);
+                        if rel >= 0.0 {
+                            let page = (rel / stride_p) as usize;
+                            if page < count {
+                                let page_top =
+                                    top_y + PAGE_GAP + page as f32 * stride_p;
+                                let nx = (p.x - x) / m.page_w;
+                                let ny = (p.y - page_top) / m.page_h;
+                                crate::ui::notes::add_note_at(view, page, nx, ny);
+                                view.notes_placing = false;
+                                ui.ctx().request_repaint();
+                            }
+                        }
+                    }
+                }
+                let hint = view.language.tr().notes_placing_hint;
+                ui.painter().text(
+                    area.center_top() + egui::vec2(0.0, 18.0),
+                    egui::Align2::CENTER_TOP,
+                    hint,
+                    egui::FontId::proportional(13.0),
+                    Color32::from_rgb(40, 34, 28),
+                );
+            }
 
             if response.changed() {
                 doc.dirty = true;
+            }
+            if response.has_focus() && typed_word_boundary(ui) {
+                push_editor_undo_point(&ctx, &doc.text, pane);
             }
             if background.clicked() {
                 response.request_focus();

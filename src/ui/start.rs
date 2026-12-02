@@ -6,8 +6,8 @@ use crate::{
     i18n::Translations,
     novel_format::is_novel_path,
     settings::{
-        character_sheet_template, worldbuilding_template, ChapterItem, OpenTab, StartScreen,
-        WorkbenchEntry, WorkbenchSection,
+        character_sheet_template, default_categories, worldbuilding_template, ChapterItem, OpenTab,
+        StartScreen, WorkbenchEntry, WorkbenchSection,
     },
     theme::color,
 };
@@ -114,10 +114,13 @@ impl NovelEditor {
 
         match template {
             ProjectTemplate::Blank => {
+                // Plantilla en blanco: workbench totalmente vacío (solo la papelera).
+                self.view.categories.clear();
                 self.view.workspace_empty = true;
                 self.view.has_pages = false;
             }
             ProjectTemplate::LightNovel => {
+                self.view.categories = default_categories();
                 self.view.chapters.push(ChapterItem::new(
                     1,
                     tr.default_chapter_1.to_owned(),
@@ -147,6 +150,7 @@ impl NovelEditor {
                 self.doc.text.clear();
             }
             ProjectTemplate::Worldbuilding => {
+                self.view.categories = default_categories();
                 self.view.characters.push(WorkbenchEntry::new(
                     1,
                     lang.character_label(),
@@ -377,7 +381,10 @@ impl NovelEditor {
                                                                 row_rect.top() + 7.0,
                                                             ),
                                                             Align2::LEFT_TOP,
-                                                            format!("📖 {name}"),
+                                                            format!(
+                                                                "{} {name}",
+                                                                egui_remixicon::icons::BOOK_LINE
+                                                            ),
                                                             egui::FontId::proportional(13.0),
                                                             text,
                                                         );

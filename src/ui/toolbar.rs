@@ -28,6 +28,14 @@ fn board_tip(lang: Language) -> &'static str {
     }
 }
 
+fn preview_tip(lang: Language) -> &'static str {
+    match lang {
+        Language::Spanish => "Previsualizar publicación",
+        Language::English => "Preview publication",
+        Language::Portuguese => "Pré-visualizar publicação",
+    }
+}
+
 pub fn show(ctx: &Context, view: &mut ViewSettings) {
     let lang = view.language;
     let theme = view.theme;
@@ -44,6 +52,8 @@ pub fn show(ctx: &Context, view: &mut ViewSettings) {
             ui.vertical_centered(|ui| {
                 view_button(ui, view, ViewMode::Workspace, workspace_tip(lang));
                 view_button(ui, view, ViewMode::Board, board_tip(lang));
+                ui.add_space(6.0);
+                view_button(ui, view, ViewMode::Preview, preview_tip(lang));
             });
         });
 }
@@ -76,6 +86,7 @@ fn view_button(ui: &mut egui::Ui, view: &mut ViewSettings, mode: ViewMode, tip: 
     match mode {
         ViewMode::Workspace => draw_workspace_icon(ui.painter(), rect.center(), icon_color),
         ViewMode::Board => draw_board_icon(ui.painter(), rect.center(), icon_color),
+        ViewMode::Preview => draw_publication_icon(ui.painter(), rect.center(), icon_color),
     }
 
     if hovered {
@@ -154,4 +165,35 @@ fn draw_board_icon(painter: &egui::Painter, center: Pos2, icon_color: Color32) {
         vec![right, lower_right, lower, bottom],
         stroke,
     ));
+}
+
+/// Libro cerrado con una estrella/insignia en la portada.
+fn draw_publication_icon(painter: &egui::Painter, center: Pos2, icon_color: Color32) {
+    let rect = Rect::from_center_size(center, Vec2::new(13.0, 17.0));
+    let stroke = Stroke::new(1.45_f32, icon_color);
+    painter.rect_stroke(
+        rect,
+        1.5,
+        stroke,
+        egui::StrokeKind::Inside,
+    );
+    // Lomo.
+    painter.line_segment(
+        [
+            Pos2::new(rect.left() + 3.0, rect.top()),
+            Pos2::new(rect.left() + 3.0, rect.bottom()),
+        ],
+        Stroke::new(1.1_f32, icon_color.gamma_multiply(0.8)),
+    );
+    // Adorno de portada.
+    let c = Pos2::new(rect.center().x + 1.5, rect.top() + 7.0);
+    painter.circle_stroke(c, 2.6, Stroke::new(1.0_f32, icon_color));
+    painter.circle_filled(c, 0.9, icon_color);
+    painter.line_segment(
+        [
+            Pos2::new(rect.left() + 5.5, rect.bottom() - 4.0),
+            Pos2::new(rect.right() - 2.5, rect.bottom() - 4.0),
+        ],
+        Stroke::new(1.0_f32, icon_color.gamma_multiply(0.8)),
+    );
 }

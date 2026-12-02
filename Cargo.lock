@@ -455,6 +455,7 @@ version = "0.1.0"
 dependencies = [
  "console_error_panic_hook",
  "eframe",
+ "egui-remixicon",
  "image",
  "js-sys",
  "rfd",
@@ -934,6 +935,12 @@ dependencies = [
  "nohash-hasher",
  "profiling",
 ]
+
+[[package]]
+name = "egui-remixicon"
+version = "0.31.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "baeaba91e9786b4f18f509c5607e608c8f8dad6e66c3a4cad53c55dfa70b223f"
 
 [[package]]
 name = "egui-wgpu"

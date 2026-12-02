@@ -1,4 +1,6 @@
-use crate::novel_format::{decode_novel_bytes, encode_novel_bytes, NovelProjectData};
+use crate::novel_format::NovelProjectData;
+#[cfg(target_arch = "wasm32")]
+use crate::novel_format::{decode_novel_bytes, encode_novel_bytes};
 use crate::settings::{Alignment, PageFormat};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::{
@@ -364,7 +366,20 @@ fn parse_imported_bytes(
         chapters: vec![ChapterItem::new(1, title, normalized)],
         characters: Vec::new(),
         worldbuilding: Vec::new(),
+        drafts: Vec::new(),
+        outline: Vec::new(),
+        notes: Vec::new(),
+        categories: crate::settings::legacy_categories(),
+        sticky_notes: Vec::new(),
         resources: Vec::new(),
+        book_author: String::new(),
+        book_synopsis: String::new(),
+        book_tagline: String::new(),
+        book_publisher: String::new(),
+        book_year: String::new(),
+        book_cover: None,
+        book_back_cover: None,
+        trash: Vec::new(),
         open_tabs: vec![OpenTab {
             section: WorkbenchSection::Story,
             index: 0,
@@ -706,7 +721,20 @@ impl Document {
                     chapters: vec![ChapterItem::new(1, title, self.text.clone())],
                     characters: Vec::new(),
                     worldbuilding: Vec::new(),
+                    drafts: Vec::new(),
+                    outline: Vec::new(),
+                    notes: Vec::new(),
+                    categories: crate::settings::legacy_categories(),
+                    sticky_notes: Vec::new(),
                     resources: Vec::new(),
+                    book_author: String::new(),
+                    book_synopsis: String::new(),
+                    book_tagline: String::new(),
+                    book_publisher: String::new(),
+                    book_year: String::new(),
+                    book_cover: None,
+                    book_back_cover: None,
+                    trash: Vec::new(),
                     open_tabs: vec![OpenTab {
                         section: WorkbenchSection::Story,
                         index: 0,

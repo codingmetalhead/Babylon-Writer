@@ -1,4 +1,4 @@
-use crate::settings::{Alignment, SplitLayout};
+use crate::settings::{Alignment, SplitLayout, WorkbenchSection};
 use eframe::egui::{self, Rect, Vec2};
 
 /// Divide un rectángulo en los paneles de la distribución elegida.
@@ -56,9 +56,11 @@ pub mod board;
 pub mod editor;
 pub mod layout;
 pub mod menu;
+pub mod notes;
 pub mod overlays;
 pub mod panel;
 pub mod preferences;
+pub mod publication;
 pub mod shortcuts;
 pub mod splash;
 pub mod start;
@@ -102,11 +104,15 @@ pub struct Actions {
     pub new_chapter: bool,
     pub new_character_sheet: bool,
     pub new_world_entry: bool,
+    /// Nueva entrada en una categoría de texto (borradores, esquema, notas).
+    pub new_entry: Option<WorkbenchSection>,
     pub open: bool,
     pub save: bool,
     pub save_as: bool,
     pub export: bool,
     pub toggle_focus: bool,
+    pub undo: bool,
+    pub redo: bool,
     pub zoom_step: i32,
     pub align: Option<Alignment>,
     pub insert: Option<Insert>,

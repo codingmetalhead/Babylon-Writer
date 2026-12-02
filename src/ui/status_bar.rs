@@ -5,7 +5,28 @@ use crate::{
 };
 use eframe::egui::{self, Context, Frame, Slider};
 
-pub fn show(ctx: &Context, doc: &Document, view: &mut ViewSettings, pages: usize) {
+/// Cuánto tiempo se muestra un mensaje de estado antes de vaciarse.
+const STATUS_TTL: f64 = 6.0;
+
+pub fn show(ctx: &Context, doc: &mut Document, view: &mut ViewSettings, pages: usize) {
+    // El estado es efímero: si no cambia, se borra solo pasado un rato.
+    let now = ctx.input(|i| i.time);
+    let status_id = egui::Id::new("status_bar_message_since");
+    let mut status_changed = false;
+    if let Some((last, since)) = ctx.data(|d| d.get_temp::<(String, f64)>(status_id)) {
+        if last != doc.status {
+            status_changed = true;
+        } else if !doc.status.is_empty() && now - since > STATUS_TTL {
+            doc.status.clear();
+            status_changed = true;
+        }
+    } else {
+        status_changed = true;
+    }
+    if status_changed {
+        ctx.data_mut(|d| d.insert_temp(status_id, (doc.status.clone(), now)));
+    }
+
     let lang = view.language;
     let tr = lang.tr();
     let hovered_pane = ctx

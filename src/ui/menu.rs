@@ -2,7 +2,7 @@ use super::{Actions, Insert};
 use crate::{
     document::Document,
     i18n::Language,
-    settings::{Alignment, Paper, ViewSettings},
+    settings::{Alignment, Paper, ViewMode, ViewSettings},
     theme::color,
 };
 use eframe::egui::{self, Button, Color32, Context, Frame, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2};
@@ -165,10 +165,27 @@ pub fn show(ctx: &Context, _doc: &Document, view: &mut ViewSettings, a: &mut Act
                     ui.menu_button(tr.menu_view, |ui| {
                         ui.checkbox(&mut view.show_workbench, tr.menu_show_workbench);
                         ui.checkbox(&mut view.show_panel, tr.menu_show_panel);
+                        ui.checkbox(&mut view.show_notes, tr.menu_notes);
+                        ui.checkbox(&mut view.show_notes_on_page, tr.menu_notes_on_page);
                         ui.separator();
                         ui.checkbox(&mut view.show_margins, tr.menu_margins);
                         ui.checkbox(&mut view.drop_cap, tr.menu_drop_cap);
                         a.toggle_focus |= item(ui, tr.menu_focus_mode, "F11");
+                        ui.separator();
+                        if ui
+                            .selectable_label(
+                                view.view_mode == ViewMode::Preview,
+                                match lang {
+                                    Language::Spanish => "Previsualizar publicación",
+                                    Language::English => "Preview publication",
+                                    Language::Portuguese => "Pré-visualizar publicação",
+                                },
+                            )
+                            .clicked()
+                        {
+                            view.view_mode = ViewMode::Preview;
+                            ui.close_menu();
+                        }
                         ui.separator();
                         ui.label(tr.menu_paper);
                         ui.radio_value(&mut view.paper, Paper::White, tr.menu_paper_white);

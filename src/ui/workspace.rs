@@ -1,20 +1,18 @@
 use super::Actions;
 use crate::{
     document::Document,
-    settings::{OpenTab, ViewSettings, WorkbenchSection},
+    settings::{OpenTab, SelectionCategory, ViewMode, ViewSettings, WorkbenchSection},
     theme::color,
 };
 use eframe::egui::{self, Frame, Id, Pos2, Sense, Stroke, TextEdit, ViewportBuilder, ViewportId};
-#[cfg(not(target_arch = "wasm32"))]
-use std::collections::HashMap;
 
 #[derive(Default, Clone)]
 struct WorkspaceState {
     renaming_target: Option<(WorkbenchSection, usize)>,
     focus_rename_input: bool,
     rename_buf: String,
-    #[cfg(not(target_arch = "wasm32"))]
-    thumb_textures: HashMap<String, egui::TextureHandle>,
+    /// Secciones plegadas por índice de `WorkbenchSection::idx`; el 7 es la papelera.
+    collapsed: [bool; 8],
 }
 
 fn save_current_into_view(doc: &Document, view: &mut ViewSettings) {
@@ -33,23 +31,15 @@ fn save_current_into_view(doc: &Document, view: &mut ViewSettings) {
                 }
             }
         }
-        WorkbenchSection::Characters => {
-            if let Some(item) = view.characters.get_mut(idx) {
-                item.text = doc.text.clone();
-                if !doc.format.header.is_empty() || !item.title.is_empty() {
-                    item.title = doc.format.header.clone();
-                }
-            }
-        }
-        WorkbenchSection::Worldbuilding => {
-            if let Some(item) = view.worldbuilding.get_mut(idx) {
-                item.text = doc.text.clone();
-                if !doc.format.header.is_empty() || !item.title.is_empty() {
-                    item.title = doc.format.header.clone();
-                }
-            }
-        }
         WorkbenchSection::Resources => {}
+        _ => {
+            if let Some(item) = view.entry_mut(section, idx) {
+                item.text = doc.text.clone();
+                if !doc.format.header.is_empty() || !item.title.is_empty() {
+                    item.title = doc.format.header.clone();
+                }
+            }
+        }
     }
 }
 
@@ -96,25 +86,18 @@ pub fn open_and_focus_tab(
                 view.has_pages = true;
             }
         }
-        WorkbenchSection::Characters => {
-            if let Some(item) = view.characters.get(idx) {
-                view.active_section = Some(section);
-                view.active_index = Some(idx);
-                doc.text = item.text.clone();
-                doc.format.header = item.title.clone();
-                view.has_pages = true;
-            }
-        }
-        WorkbenchSection::Worldbuilding => {
-            if let Some(item) = view.worldbuilding.get(idx) {
-                view.active_section = Some(section);
-                view.active_index = Some(idx);
-                doc.text = item.text.clone();
-                doc.format.header = item.title.clone();
-                view.has_pages = true;
-            }
-        }
         WorkbenchSection::Resources => {}
+        _ => {
+            if let Some(item) = view.entry_ref(section, idx) {
+                let text = item.text.clone();
+                let title = item.title.clone();
+                view.active_section = Some(section);
+                view.active_index = Some(idx);
+                doc.text = text;
+                doc.format.header = title;
+                view.has_pages = true;
+            }
+        }
     }
 }
 
@@ -150,29 +133,6 @@ fn draw_branch_arrow(
         ],
         stroke,
     );
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-fn get_or_load_thumbnail<'a>(
-    ctx: &egui::Context,
-    state: &'a mut WorkspaceState,
-    res_dir: &std::path::Path,
-    file_name: &str,
-) -> Option<&'a egui::TextureHandle> {
-    if !state.thumb_textures.contains_key(file_name) {
-        let full_path = res_dir.join(file_name);
-        let dyn_img = image::open(&full_path).ok()?;
-        let thumb = dyn_img.thumbnail(96, 96).to_rgba8();
-        let (w, h) = thumb.dimensions();
-        let color_img = egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &thumb);
-        let tex = ctx.load_texture(
-            format!("wb_thumb_{file_name}"),
-            color_img,
-            egui::TextureOptions::LINEAR,
-        );
-        state.thumb_textures.insert(file_name.to_owned(), tex);
-    }
-    state.thumb_textures.get(file_name)
 }
 
 fn draw_bar_controls(
@@ -312,7 +272,10 @@ pub fn show(
                             v.workbench_floating = false;
                         },
                     );
-                    switch_to = content(ui, doc, view, actions, &mut state);
+                    switch_to = egui::ScrollArea::vertical()
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| content(ui, doc, view, actions, &mut state))
+                        .inner;
                 });
         });
     } else {
@@ -359,7 +322,10 @@ pub fn show(
                         view.workbench_pos = p - egui::vec2(70.0, 11.0);
                     }
                 }
-                switch_to = content(ui, doc, view, actions, &mut state);
+                switch_to = egui::ScrollArea::vertical()
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| content(ui, doc, view, actions, &mut state))
+                    .inner;
             });
     }
 
@@ -371,18 +337,312 @@ pub fn show(
     ctx.data_mut(|d| d.insert_temp(state_id, state));
 }
 
-fn renumber_chapters(view: &mut ViewSettings) {
-    for (i, ch) in view.chapters.iter_mut().enumerate() {
-        ch.index = i + 1;
+// ---------------------------------------------------------------------------
+// Helpers de los ítems (Story / Characters / Worldbuilding)
+// ---------------------------------------------------------------------------
+
+fn item_count(view: &ViewSettings, sec: WorkbenchSection) -> usize {
+    view.section_len(sec)
+}
+
+fn item_label(view: &ViewSettings, sec: WorkbenchSection, idx: usize) -> String {
+    match sec {
+        WorkbenchSection::Story => view.chapters[idx].display_name(view.language),
+        WorkbenchSection::Characters => view.characters[idx].display_name(view.language),
+        WorkbenchSection::Worldbuilding => view.worldbuilding[idx].display_name(view.language),
+        WorkbenchSection::Drafts => view.drafts[idx].display_name(view.language),
+        WorkbenchSection::Outline => view.outline[idx].display_name(view.language),
+        WorkbenchSection::Notes => view.notes[idx].display_name(view.language),
+        WorkbenchSection::Resources => view.resources[idx].display_name(),
     }
 }
 
-fn renumber_entries(entries: &mut [crate::settings::WorkbenchEntry]) {
-    for (i, entry) in entries.iter_mut().enumerate() {
-        entry.index = i + 1;
+fn item_title(view: &ViewSettings, sec: WorkbenchSection, idx: usize) -> String {
+    match sec {
+        WorkbenchSection::Story => view.chapters[idx].title.clone(),
+        WorkbenchSection::Characters => view.characters[idx].title.clone(),
+        WorkbenchSection::Worldbuilding => view.worldbuilding[idx].title.clone(),
+        WorkbenchSection::Drafts => view.drafts[idx].title.clone(),
+        WorkbenchSection::Outline => view.outline[idx].title.clone(),
+        WorkbenchSection::Notes => view.notes[idx].title.clone(),
+        WorkbenchSection::Resources => view.resources[idx].title.clone(),
     }
 }
 
+fn rename_item(
+    doc: &mut Document,
+    view: &mut ViewSettings,
+    sec: WorkbenchSection,
+    idx: usize,
+    raw: &str,
+    is_active: bool,
+) {
+    let title = match sec {
+        WorkbenchSection::Story => {
+            view.chapters[idx].set_from_input(raw);
+            view.chapters[idx].title.clone()
+        }
+        WorkbenchSection::Characters => {
+            view.characters[idx].set_from_input(raw);
+            view.characters[idx].title.clone()
+        }
+        WorkbenchSection::Worldbuilding => {
+            view.worldbuilding[idx].set_from_input(raw);
+            view.worldbuilding[idx].title.clone()
+        }
+        WorkbenchSection::Drafts => {
+            view.drafts[idx].set_from_input(raw);
+            view.drafts[idx].title.clone()
+        }
+        WorkbenchSection::Outline => {
+            view.outline[idx].set_from_input(raw);
+            view.outline[idx].title.clone()
+        }
+        WorkbenchSection::Notes => {
+            view.notes[idx].set_from_input(raw);
+            view.notes[idx].title.clone()
+        }
+        WorkbenchSection::Resources => {
+            view.resources[idx].title = raw.trim().to_owned();
+            view.resources[idx].title.clone()
+        }
+    };
+    if is_active {
+        doc.format.header = title;
+    }
+    doc.dirty = true;
+}
+
+/// Cabecera de sección con texto no seleccionable, una flecha a la derecha
+/// para plegar o desplegar (solo si la sección tiene objetos) y, opcionalmente,
+/// botón "+". Devuelve (y del centro de la fila, si se pulsó "+").
+fn section_header(
+    ui: &mut egui::Ui,
+    text: &str,
+    muted: egui::Color32,
+    with_plus: bool,
+    collapsible: bool,
+    collapsed: &mut bool,
+) -> (f32, bool) {
+    let mut center_y = 0.0;
+    let mut plus = false;
+    ui.horizontal(|ui| {
+        ui.add_space(18.0);
+        let lbl = ui.add(
+            egui::Label::new(egui::RichText::new(text).size(12.0).strong().color(muted))
+                .selectable(false),
+        );
+        center_y = lbl.rect.center().y;
+
+        if collapsible {
+            let (rect, arrow) =
+                ui.allocate_exact_size(egui::vec2(18.0, 18.0), Sense::click());
+            let c = rect.center();
+            let pts = if *collapsed {
+                vec![
+                    egui::pos2(c.x - 2.5, c.y - 4.5),
+                    egui::pos2(c.x - 2.5, c.y + 4.5),
+                    egui::pos2(c.x + 4.0, c.y),
+                ]
+            } else {
+                vec![
+                    egui::pos2(c.x - 4.5, c.y - 2.5),
+                    egui::pos2(c.x + 4.5, c.y - 2.5),
+                    egui::pos2(c.x, c.y + 4.0),
+                ]
+            };
+            ui.painter()
+                .add(egui::Shape::convex_polygon(pts, muted, Stroke::NONE));
+            if arrow.clicked() {
+                *collapsed = !*collapsed;
+            }
+            if arrow.hovered() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            }
+        }
+        if with_plus {
+            let btn = ui.add_sized(
+                [18.0, 18.0],
+                egui::Button::new(egui::RichText::new("+").size(13.0).strong()).frame(false),
+            );
+            if btn.clicked() {
+                plus = true;
+            }
+            if btn.hovered() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            }
+        }
+    });
+    (center_y, plus)
+}
+
+/// Lista de ítems de una sección con selección múltiple (solo dentro de la misma categoría).
+///
+/// - Clic: selecciona solo ese y lo abre.
+/// - Ctrl/Cmd+clic: añade o quita de la selección (no abre).
+/// - Shift+clic: selecciona el rango desde el último clic (no abre).
+/// - Clic derecho: menú con renombrar (si hay uno solo) y eliminar (todos los seleccionados).
+#[allow(clippy::too_many_arguments)]
+fn item_list(
+    ui: &mut egui::Ui,
+    section: WorkbenchSection,
+    icon: &str,
+    doc: &mut Document,
+    view: &mut ViewSettings,
+    state: &mut WorkspaceState,
+    switch_to: &mut Option<(WorkbenchSection, usize)>,
+    delete_batch: &mut Option<(WorkbenchSection, Vec<usize>)>,
+    header_y: f32,
+    guide_x: f32,
+) {
+    let count = item_count(view, section);
+    if count == 0 {
+        return;
+    }
+    let theme = view.theme;
+    let tr = view.language.tr();
+    let cat = SelectionCategory::from_section(section);
+    let input_id = Id::new("workspace_rename_input");
+    let mut row_rects: Vec<egui::Rect> = Vec::new();
+
+    ui.horizontal(|ui| {
+        ui.add_space(26.0);
+        ui.vertical(|ui| {
+            for idx in 0..count {
+                let target = (section, idx);
+                let is_active =
+                    view.active_section == Some(section) && view.active_index == Some(idx);
+                // Si la selección vive en esta categoría manda ella; si no, se marca el ítem abierto.
+                let highlighted = if view.selection.owns(cat) {
+                    view.selection.contains(cat, idx)
+                } else if section == WorkbenchSection::Resources {
+                    view.selected_resource == Some(idx)
+                } else {
+                    is_active
+                };
+
+                if state.renaming_target == Some(target) {
+                    let resp = ui.add(
+                        TextEdit::singleline(&mut state.rename_buf)
+                            .id(input_id)
+                            .desired_width(ui.available_width().max(60.0)),
+                    );
+                    if state.focus_rename_input {
+                        resp.request_focus();
+                        state.focus_rename_input = false;
+                    }
+                    let enter = ui.input(|i| i.key_pressed(egui::Key::Enter));
+                    let esc = ui.input(|i| i.key_pressed(egui::Key::Escape));
+                    if enter || resp.lost_focus() {
+                        let raw = state.rename_buf.clone();
+                        rename_item(doc, view, section, idx, &raw, is_active);
+                        state.renaming_target = None;
+                    } else if esc {
+                        state.renaming_target = None;
+                    }
+                } else {
+                    let row_w = ui.available_width().max(60.0);
+                    let (rect, resp) =
+                        ui.allocate_exact_size(egui::vec2(row_w, 22.0), Sense::click());
+                    row_rects.push(rect);
+                    if highlighted || resp.hovered() {
+                        ui.painter().rect_filled(rect, 4.0, color(theme.active));
+                    }
+                    let label = item_label(view, section, idx);
+                    let row_icon = if section == WorkbenchSection::Resources {
+                        view.resources[idx].icon()
+                    } else {
+                        icon
+                    };
+                    ui.painter().text(
+                        egui::pos2(rect.left() + 8.0, rect.center().y),
+                        egui::Align2::LEFT_CENTER,
+                        format!("{row_icon} {label}"),
+                        egui::FontId::proportional(12.5),
+                        if highlighted {
+                            color(theme.text)
+                        } else {
+                            color(theme.muted)
+                        },
+                    );
+
+                    if resp.clicked() {
+                        let mods = ui.input(|i| i.modifiers);
+                        if mods.shift || mods.command {
+                            let baseline = if view.active_section == Some(section) {
+                                view.active_index
+                            } else {
+                                None
+                            };
+                            view.selection.click(cat, idx, mods, baseline);
+                            if section == WorkbenchSection::Resources {
+                                view.selected_resource = Some(idx);
+                            }
+                        } else {
+                            view.selection.click(cat, idx, mods, None);
+                            if section == WorkbenchSection::Resources {
+                                view.selected_resource = Some(idx);
+                            }
+                            *switch_to = Some(target);
+                        }
+                    }
+                    if resp.double_clicked() {
+                        *switch_to = Some(target);
+                        state.renaming_target = Some(target);
+                        state.focus_rename_input = true;
+                        state.rename_buf = item_title(view, section, idx);
+                    }
+                    resp.context_menu(|ui| {
+                        // Clic derecho sobre un ítem fuera de la selección: pasa a ser la selección.
+                        if !view.selection.contains(cat, idx) {
+                            view.selection
+                                .click(cat, idx, egui::Modifiers::NONE, None);
+                            if section == WorkbenchSection::Resources {
+                                view.selected_resource = Some(idx);
+                            }
+                        }
+                        let selected = view.selection.indices(cat);
+                        if selected.len() <= 1 && ui.button(tr.wb_rename).clicked() {
+                            *switch_to = Some(target);
+                            state.renaming_target = Some(target);
+                            state.focus_rename_input = true;
+                            state.rename_buf = item_title(view, section, idx);
+                            ui.close_menu();
+                        }
+                        if ui.button(tr.wb_delete).clicked() {
+                            *delete_batch = Some((section, selected));
+                            ui.close_menu();
+                        }
+                    });
+                }
+            }
+        });
+    });
+
+    // Líneas del árbol: de la categoría a cada objeto de la lista.
+    if let Some(first) = row_rects.first() {
+        let stroke = Stroke::new(1.0_f32, color(theme.border));
+        let bottom = row_rects.last().map_or(first.bottom(), |r| r.bottom());
+        ui.painter().line_segment(
+            [
+                egui::pos2(guide_x, header_y),
+                egui::pos2(guide_x, bottom),
+            ],
+            stroke,
+        );
+        for rect in &row_rects {
+            ui.painter().line_segment(
+                [
+                    egui::pos2(guide_x, rect.center().y),
+                    egui::pos2((guide_x + 11.0).min(rect.left() - 1.0), rect.center().y),
+                ],
+                stroke,
+            );
+        }
+    }
+}
+
+/// Contenido del explorador, compartido entre el panel acoplado y el viewport flotante.
 /// Contenido del explorador, compartido entre el panel acoplado y el viewport flotante.
 fn content(
     ui: &mut egui::Ui,
@@ -391,10 +651,10 @@ fn content(
     actions: &mut Actions,
     state: &mut WorkspaceState,
 ) -> Option<(WorkbenchSection, usize)> {
-    let input_id = Id::new("workspace_rename_input");
     let mut switch_to: Option<(WorkbenchSection, usize)> = None;
-    let mut delete_target: Option<(WorkbenchSection, usize)> = None;
+    let mut delete_batch: Option<(WorkbenchSection, Vec<usize>)> = None;
     let theme = view.theme;
+    let muted = color(theme.muted);
     let tr = view.language.tr();
 
     let spine_x = ui.max_rect().left() + 5.0;
@@ -402,459 +662,238 @@ fn content(
     let line_stroke = Stroke::new(1.0_f32, color(theme.border));
     ui.add_space(4.0);
 
-    // --- 1. STORY ---
-    let mut story_row_center_y = 0.0;
-    ui.horizontal(|ui| {
-        ui.add_space(18.0);
-        let lbl = ui.label(
-            egui::RichText::new(tr.wb_story)
-                .size(12.0)
-                .strong()
-                .color(color(theme.muted)),
+    // --- CATEGORÍAS VISIBLES ---
+    let categories = view.categories.clone();
+    for (pos, section) in categories.iter().copied().enumerate() {
+        if pos > 0 {
+            ui.add_space(10.0);
+        }
+        let name = view.language.tower_section_name(section);
+        let (header_y, plus) = section_header(
+            ui,
+            &format!("{} {}", section.icon(), name),
+            muted,
+            true,
+            item_count(view, section) > 0,
+            &mut state.collapsed[section.idx()],
         );
-        story_row_center_y = lbl.rect.center().y;
-
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            let btn = ui.add_sized(
-                [18.0, 18.0],
-                egui::Button::new(egui::RichText::new("+").size(13.0).strong()).frame(false),
-            );
-            if btn.clicked() {
-                actions.new_chapter = true;
-            }
-            if btn.hovered() {
-                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-            }
-        });
-    });
-    draw_branch_arrow(
-        ui.painter(),
-        spine_x,
-        spine_x + 11.0,
-        story_row_center_y,
-        line_stroke,
-    );
-
-    if !view.chapters.is_empty() {
-        ui.horizontal(|ui| {
-            ui.add_space(26.0);
-            ui.vertical(|ui| {
-                for idx in 0..view.chapters.len() {
-                    let target = (WorkbenchSection::Story, idx);
-                    let is_renaming = state.renaming_target == Some(target);
-                    let is_selected = view.active_section == Some(WorkbenchSection::Story)
-                        && view.active_index == Some(idx);
-
-                    if is_renaming {
-                        let resp = ui.add(
-                            TextEdit::singleline(&mut state.rename_buf)
-                                .id(input_id)
-                                .desired_width(ui.available_width().max(60.0)),
-                        );
-                        if state.focus_rename_input {
-                            resp.request_focus();
-                            state.focus_rename_input = false;
-                        }
-                        let enter = ui.input(|i| i.key_pressed(egui::Key::Enter));
-                        let esc = ui.input(|i| i.key_pressed(egui::Key::Escape));
-                        if enter || resp.lost_focus() {
-                            view.chapters[idx].set_from_input(&state.rename_buf);
-                            if is_selected {
-                                doc.format.header = view.chapters[idx].title.clone();
+        if plus {
+            match section {
+                WorkbenchSection::Story => actions.new_chapter = true,
+                WorkbenchSection::Characters => actions.new_character_sheet = true,
+                WorkbenchSection::Worldbuilding => actions.new_world_entry = true,
+                WorkbenchSection::Drafts
+                | WorkbenchSection::Outline
+                | WorkbenchSection::Notes => actions.new_entry = Some(section),
+                WorkbenchSection::Resources => {
+                    #[cfg(not(target_arch = "wasm32"))]
+                    if let Some(files) = rfd::FileDialog::new().pick_files() {
+                        for file in files {
+                            if let Ok(item) = doc.import_resource_file(&file) {
+                                view.resources.push(item);
+                                view.selected_resource = Some(view.resources.len() - 1);
+                                view.workspace_empty = false;
                             }
-                            doc.dirty = true;
-                            state.renaming_target = None;
-                        } else if esc {
-                            state.renaming_target = None;
                         }
-                    } else {
-                        let row_w = ui.available_width().max(60.0);
-                        let (rect, resp) =
-                            ui.allocate_exact_size(egui::vec2(row_w, 22.0), Sense::click());
-                        if is_selected || resp.hovered() {
-                            ui.painter().rect_filled(rect, 4.0, color(theme.active));
-                        }
-                        let label = view.chapters[idx].display_name(view.language);
-                        ui.painter().text(
-                            egui::pos2(rect.left() + 8.0, rect.center().y),
-                            egui::Align2::LEFT_CENTER,
-                            format!("📄 {label}"),
-                            egui::FontId::proportional(12.5),
-                            if is_selected {
-                                color(theme.text)
-                            } else {
-                                color(theme.muted)
-                            },
-                        );
-                        if resp.clicked() {
-                            switch_to = Some(target);
-                        }
-                        if resp.double_clicked() {
-                            switch_to = Some(target);
-                            state.renaming_target = Some(target);
-                            state.focus_rename_input = true;
-                            state.rename_buf = view.chapters[idx].title.clone();
-                        }
-                        resp.context_menu(|ui| {
-                            if ui.button(tr.wb_rename).clicked() {
-                                switch_to = Some(target);
-                                state.renaming_target = Some(target);
-                                state.focus_rename_input = true;
-                                state.rename_buf = view.chapters[idx].title.clone();
-                                ui.close_menu();
-                            }
-                            if ui.button(tr.wb_delete).clicked() {
-                                delete_target = Some(target);
-                                ui.close_menu();
-                            }
-                        });
+                    }
+                    #[cfg(target_arch = "wasm32")]
+                    {
+                        doc.status = tr.wb_import_unavailable.into();
                     }
                 }
-            });
-        });
+            }
+        }
+        draw_branch_arrow(ui.painter(), spine_x, spine_x + 11.0, header_y, line_stroke);
+        if !state.collapsed[section.idx()] {
+            item_list(
+                ui,
+                section,
+                section.item_icon(),
+                doc,
+                view,
+                state,
+                &mut switch_to,
+                &mut delete_batch,
+                header_y,
+                spine_x + 11.0,
+            );
+        }
     }
 
+    // --- AÑADIR CATEGORÍA ---
     ui.add_space(10.0);
-
-    // --- 2. CHARACTERS ---
-    let mut characters_row_center_y = 0.0;
     ui.horizontal(|ui| {
         ui.add_space(18.0);
-        let lbl = ui.label(
-            egui::RichText::new(tr.wb_characters)
-                .size(12.0)
-                .strong()
-                .color(color(theme.muted)),
-        );
-        characters_row_center_y = lbl.rect.center().y;
-
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            let btn = ui.add_sized(
-                [18.0, 18.0],
-                egui::Button::new(egui::RichText::new("+").size(13.0).strong()).frame(false),
-            );
-            if btn.clicked() {
-                actions.new_character_sheet = true;
-            }
-            if btn.hovered() {
-                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        ui.menu_button(format!("+ {}", tr.wb_add_category), |ui| {
+            for section in crate::settings::CREATABLE_SECTIONS {
+                if view.categories.contains(&section) {
+                    continue;
+                }
+                let label = format!(
+                    "{} {}",
+                    section.icon(),
+                    view.language.tower_section_name(section)
+                );
+                if ui.button(label).clicked() {
+                    view.categories.push(section);
+                    ui.close_menu();
+                }
             }
         });
     });
+
+    // --- PUBLICACIÓN ---
+    ui.add_space(10.0);
+    let pub_name = match view.language {
+        crate::i18n::Language::Spanish => "Publicación",
+        crate::i18n::Language::English => "Publication",
+        crate::i18n::Language::Portuguese => "Publicação",
+    };
+    let (pub_rect, pub_resp) = ui.allocate_exact_size(
+        egui::vec2(ui.available_width().max(60.0), 22.0),
+        Sense::click(),
+    );
+    if pub_resp.hovered() {
+        ui.painter().rect_filled(pub_rect, 4.0, color(theme.active));
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    ui.painter().text(
+        egui::pos2(pub_rect.left() + 26.0, pub_rect.center().y),
+        egui::Align2::LEFT_CENTER,
+        format!(
+            "{} {}",
+            egui_remixicon::icons::BOOK_OPEN_LINE,
+            pub_name
+        ),
+        egui::FontId::proportional(12.0),
+        color(theme.text),
+    );
+    ui.painter().text(
+        egui::pos2(pub_rect.right() - 6.0, pub_rect.center().y),
+        egui::Align2::RIGHT_CENTER,
+        ">",
+        egui::FontId::proportional(12.0),
+        muted,
+    );
     draw_branch_arrow(
         ui.painter(),
         spine_x,
         spine_x + 11.0,
-        characters_row_center_y,
+        pub_rect.center().y,
         line_stroke,
     );
-
-    if !view.characters.is_empty() {
-        ui.horizontal(|ui| {
-            ui.add_space(26.0);
-            ui.vertical(|ui| {
-                for idx in 0..view.characters.len() {
-                    let target = (WorkbenchSection::Characters, idx);
-                    let is_renaming = state.renaming_target == Some(target);
-                    let is_selected = view.active_section == Some(WorkbenchSection::Characters)
-                        && view.active_index == Some(idx);
-
-                    if is_renaming {
-                        let resp = ui.add(
-                            TextEdit::singleline(&mut state.rename_buf)
-                                .id(input_id)
-                                .desired_width(ui.available_width().max(60.0)),
-                        );
-                        if state.focus_rename_input {
-                            resp.request_focus();
-                            state.focus_rename_input = false;
-                        }
-                        let enter = ui.input(|i| i.key_pressed(egui::Key::Enter));
-                        let esc = ui.input(|i| i.key_pressed(egui::Key::Escape));
-                        if enter || resp.lost_focus() {
-                            view.characters[idx].set_from_input(&state.rename_buf);
-                            if is_selected {
-                                doc.format.header = view.characters[idx].title.clone();
-                            }
-                            doc.dirty = true;
-                            state.renaming_target = None;
-                        } else if esc {
-                            state.renaming_target = None;
-                        }
-                    } else {
-                        let row_w = ui.available_width().max(60.0);
-                        let (rect, resp) =
-                            ui.allocate_exact_size(egui::vec2(row_w, 22.0), Sense::click());
-                        if is_selected || resp.hovered() {
-                            ui.painter().rect_filled(rect, 4.0, color(theme.active));
-                        }
-                        let label = view.characters[idx].display_name(view.language);
-                        ui.painter().text(
-                            egui::pos2(rect.left() + 8.0, rect.center().y),
-                            egui::Align2::LEFT_CENTER,
-                            format!("🪪 {label}"),
-                            egui::FontId::proportional(12.5),
-                            if is_selected {
-                                color(theme.text)
-                            } else {
-                                color(theme.muted)
-                            },
-                        );
-                        if resp.clicked() {
-                            switch_to = Some(target);
-                        }
-                        if resp.double_clicked() {
-                            switch_to = Some(target);
-                            state.renaming_target = Some(target);
-                            state.focus_rename_input = true;
-                            state.rename_buf = view.characters[idx].title.clone();
-                        }
-                        resp.context_menu(|ui| {
-                            if ui.button(tr.wb_rename).clicked() {
-                                switch_to = Some(target);
-                                state.renaming_target = Some(target);
-                                state.focus_rename_input = true;
-                                state.rename_buf = view.characters[idx].title.clone();
-                                ui.close_menu();
-                            }
-                            if ui.button(tr.wb_delete).clicked() {
-                                delete_target = Some(target);
-                                ui.close_menu();
-                            }
-                        });
-                    }
-                }
-            });
-        });
+    if pub_resp.clicked() {
+        view.view_mode = ViewMode::Preview;
     }
 
+    // --- 5. TRASH ---
     ui.add_space(10.0);
-
-    // --- 3. WORLDBUILDING ---
-    let mut world_row_center_y = 0.0;
-    ui.horizontal(|ui| {
-        ui.add_space(18.0);
-        let lbl = ui.label(
-            egui::RichText::new(tr.wb_worldbuilding)
-                .size(12.0)
-                .strong()
-                .color(color(theme.muted)),
-        );
-        world_row_center_y = lbl.rect.center().y;
-
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            let btn = ui.add_sized(
-                [18.0, 18.0],
-                egui::Button::new(egui::RichText::new("+").size(13.0).strong()).frame(false),
-            );
-            if btn.clicked() {
-                actions.new_world_entry = true;
-            }
-            if btn.hovered() {
-                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-            }
-        });
-    });
-    draw_branch_arrow(
-        ui.painter(),
-        spine_x,
-        spine_x + 11.0,
-        world_row_center_y,
-        line_stroke,
+    let (trash_y, _) = section_header(
+        ui,
+        &format!("{} {}", egui_remixicon::icons::DELETE_BIN_LINE, tr.wb_trash),
+        muted,
+        false,
+        !view.trash.is_empty(),
+        &mut state.collapsed[7],
     );
+    draw_branch_arrow(ui.painter(), spine_x, spine_x + 11.0, trash_y, line_stroke);
 
-    if !view.worldbuilding.is_empty() {
+    let mut restore_sel = false;
+    let mut purge_sel = false;
+    let mut empty_all = false;
+    let trash_cat = SelectionCategory::Trash;
+
+    if state.collapsed[7] {
+        // Plegada: no se dibuja la lista de la papelera.
+    } else if !view.trash.is_empty() {
         ui.horizontal(|ui| {
             ui.add_space(26.0);
             ui.vertical(|ui| {
-                for idx in 0..view.worldbuilding.len() {
-                    let target = (WorkbenchSection::Worldbuilding, idx);
-                    let is_renaming = state.renaming_target == Some(target);
-                    let is_selected = view.active_section == Some(WorkbenchSection::Worldbuilding)
-                        && view.active_index == Some(idx);
-
-                    if is_renaming {
-                        let resp = ui.add(
-                            TextEdit::singleline(&mut state.rename_buf)
-                                .id(input_id)
-                                .desired_width(ui.available_width().max(60.0)),
-                        );
-                        if state.focus_rename_input {
-                            resp.request_focus();
-                            state.focus_rename_input = false;
-                        }
-                        let enter = ui.input(|i| i.key_pressed(egui::Key::Enter));
-                        let esc = ui.input(|i| i.key_pressed(egui::Key::Escape));
-                        if enter || resp.lost_focus() {
-                            view.worldbuilding[idx].set_from_input(&state.rename_buf);
-                            if is_selected {
-                                doc.format.header = view.worldbuilding[idx].title.clone();
-                            }
-                            doc.dirty = true;
-                            state.renaming_target = None;
-                        } else if esc {
-                            state.renaming_target = None;
-                        }
-                    } else {
-                        let row_w = ui.available_width().max(60.0);
-                        let (rect, resp) =
-                            ui.allocate_exact_size(egui::vec2(row_w, 22.0), Sense::click());
-                        if is_selected || resp.hovered() {
-                            ui.painter().rect_filled(rect, 4.0, color(theme.active));
-                        }
-                        let label = view.worldbuilding[idx].display_name(view.language);
-                        ui.painter().text(
-                            egui::pos2(rect.left() + 8.0, rect.center().y),
-                            egui::Align2::LEFT_CENTER,
-                            format!("🌍 {label}"),
-                            egui::FontId::proportional(12.5),
-                            if is_selected {
-                                color(theme.text)
-                            } else {
-                                color(theme.muted)
-                            },
-                        );
-                        if resp.clicked() {
-                            switch_to = Some(target);
-                        }
-                        if resp.double_clicked() {
-                            switch_to = Some(target);
-                            state.renaming_target = Some(target);
-                            state.focus_rename_input = true;
-                            state.rename_buf = view.worldbuilding[idx].title.clone();
-                        }
-                        resp.context_menu(|ui| {
-                            if ui.button(tr.wb_rename).clicked() {
-                                switch_to = Some(target);
-                                state.renaming_target = Some(target);
-                                state.focus_rename_input = true;
-                                state.rename_buf = view.worldbuilding[idx].title.clone();
-                                ui.close_menu();
-                            }
-                            if ui.button(tr.wb_delete).clicked() {
-                                delete_target = Some(target);
-                                ui.close_menu();
-                            }
-                        });
-                    }
-                }
-            });
-        });
-    }
-
-    ui.add_space(10.0);
-
-    // --- 4. RESOURCES ---
-    let mut resources_row_center_y = 0.0;
-    ui.horizontal(|ui| {
-        ui.add_space(18.0);
-        let lbl = ui.label(
-            egui::RichText::new(tr.wb_resources)
-                .size(12.0)
-                .strong()
-                .color(color(theme.muted)),
-        );
-        resources_row_center_y = lbl.rect.center().y;
-
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            let btn = ui.add_sized(
-                [18.0, 18.0],
-                egui::Button::new(egui::RichText::new("+").size(13.0).strong()).frame(false),
-            );
-            if btn.clicked() {
-                #[cfg(not(target_arch = "wasm32"))]
-                if let Some(files) = rfd::FileDialog::new().pick_files() {
-                    for file in files {
-                        if let Ok(item) = doc.import_resource_file(&file) {
-                            view.resources.push(item);
-                            view.selected_resource = Some(view.resources.len() - 1);
-                            view.workspace_empty = false;
-                        }
-                    }
-                }
-                #[cfg(target_arch = "wasm32")]
-                {
-                    doc.status =
-                        "Importar recursos desde disco está disponible en la versión de escritorio."
-                            .into();
-                }
-            }
-            if btn.hovered() {
-                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-            }
-        });
-    });
-    draw_branch_arrow(
-        ui.painter(),
-        spine_x,
-        spine_x + 11.0,
-        resources_row_center_y,
-        line_stroke,
-    );
-
-    if !view.resources.is_empty() {
-        #[cfg(not(target_arch = "wasm32"))]
-        let res_dir = doc.resources_dir();
-        ui.horizontal(|ui| {
-            ui.add_space(26.0);
-            ui.vertical(|ui| {
-                for idx in 0..view.resources.len() {
-                    let is_selected = view.selected_resource == Some(idx);
+                for idx in 0..view.trash.len() {
+                    let is_sel = view.selection.contains(trash_cat, idx);
                     let row_w = ui.available_width().max(60.0);
                     let (rect, resp) =
                         ui.allocate_exact_size(egui::vec2(row_w, 22.0), Sense::click());
-                    if is_selected || resp.hovered() {
+                    // Línea del árbol desde la categoría hasta este objeto.
+                    let gx = spine_x + 11.0;
+                    let stroke = Stroke::new(1.0_f32, color(theme.border));
+                    if idx == 0 {
+                        ui.painter().line_segment(
+                            [egui::pos2(gx, trash_y), egui::pos2(gx, rect.top())],
+                            stroke,
+                        );
+                    }
+                    ui.painter().line_segment(
+                        [egui::pos2(gx, rect.top()), egui::pos2(gx, rect.bottom())],
+                        stroke,
+                    );
+                    ui.painter().line_segment(
+                        [
+                            egui::pos2(gx, rect.center().y),
+                            egui::pos2((gx + 11.0).min(rect.left() - 1.0), rect.center().y),
+                        ],
+                        stroke,
+                    );
+                    if is_sel || resp.hovered() {
                         ui.painter().rect_filled(rect, 4.0, color(theme.active));
                     }
-                    let label = view.resources[idx].display_name();
-                    let icon = if view.resources[idx].is_image {
-                        "🖼️"
-                    } else {
-                        "📎"
-                    };
+                    let label = view.trash[idx].display_name(view.language);
                     ui.painter().text(
                         egui::pos2(rect.left() + 8.0, rect.center().y),
                         egui::Align2::LEFT_CENTER,
-                        format!("{icon} {label}"),
+                        label,
                         egui::FontId::proportional(12.5),
-                        if is_selected {
+                        if is_sel {
                             color(theme.text)
                         } else {
                             color(theme.muted)
                         },
                     );
                     if resp.clicked() {
-                        view.selected_resource = Some(idx);
+                        let mods = ui.input(|i| i.modifiers);
+                        view.selection.click(trash_cat, idx, mods, None);
                     }
+                    resp.context_menu(|ui| {
+                        // Clic derecho sobre un ítem fuera de la selección: pasa a ser la selección.
+                        if !view.selection.contains(trash_cat, idx) {
+                            view.selection
+                                .click(trash_cat, idx, egui::Modifiers::NONE, None);
+                        }
+                        if ui.button(tr.wb_restore).clicked() {
+                            restore_sel = true;
+                            ui.close_menu();
+                        }
+                        if ui.button(tr.wb_delete_forever).clicked() {
+                            purge_sel = true;
+                            ui.close_menu();
+                        }
+                    });
                 }
 
-                #[cfg(not(target_arch = "wasm32"))]
-                if let Some(sel) = view.selected_resource {
-                    if let Some(item) = view.resources.get(sel).cloned() {
-                        if item.is_image {
-                            if let Some(tex) =
-                                get_or_load_thumbnail(ui.ctx(), state, &res_dir, &item.file_name)
-                            {
-                                ui.add_space(6.0);
-                                let max_w = ui.available_width().min(160.0).max(48.0);
-                                let tex_size = tex.size_vec2();
-                                let aspect = if tex_size.x > 0.0 {
-                                    tex_size.y / tex_size.x
-                                } else {
-                                    1.0
-                                };
-                                let thumb_size =
-                                    egui::vec2(max_w, (max_w * aspect).clamp(32.0, 120.0));
-                                ui.image(egui::load::SizedTexture::new(tex.id(), thumb_size));
-                            }
-                        }
+                ui.add_space(4.0);
+                ui.horizontal_wrapped(|ui| {
+                    let has_sel = view.selection.owns(trash_cat);
+                    if ui
+                        .add_enabled(has_sel, egui::Button::new(tr.wb_restore))
+                        .clicked()
+                    {
+                        restore_sel = true;
                     }
-                }
+                    if ui
+                        .add_enabled(has_sel, egui::Button::new(tr.wb_delete))
+                        .clicked()
+                    {
+                        purge_sel = true;
+                    }
+                    if ui.button(tr.wb_empty_trash).clicked() {
+                        empty_all = true;
+                    }
+                });
             });
         });
     }
 
-    let last_branch_y = resources_row_center_y;
+    let last_branch_y = trash_y;
     if last_branch_y > spine_top_y {
         ui.painter().line_segment(
             [
@@ -865,57 +904,73 @@ fn content(
         );
     }
 
-    if let Some((sec, idx)) = delete_target {
-        let label = match sec {
-            WorkbenchSection::Story => view.chapters.get(idx).map(|c| c.display_name(view.language)),
-            WorkbenchSection::Characters => view
-                .characters
-                .get(idx)
-                .map(|c| c.display_name(view.language)),
-            WorkbenchSection::Worldbuilding => view
-                .worldbuilding
-                .get(idx)
-                .map(|c| c.display_name(view.language)),
-            WorkbenchSection::Resources => None,
+    // Tecla Supr: solo con el ratón sobre el workbench y sin un campo de texto con foco.
+    let del_pressed = ui.ctx().input(|i| i.key_pressed(egui::Key::Delete))
+        && !ui.ctx().wants_keyboard_input()
+        && ui.rect_contains_pointer(ui.max_rect());
+    if del_pressed {
+        match view.selection.category() {
+            Some(SelectionCategory::Trash) => purge_sel = true,
+            Some(cat) => {
+                if let Some(sec) = cat.section() {
+                    let idxs = view.selection.indices(cat);
+                    if !idxs.is_empty() {
+                        delete_batch = Some((sec, idxs));
+                    }
+                }
+            }
+            None => {}
         }
-        .unwrap_or_else(|| "Elemento".to_owned());
+    }
 
-        if doc.confirm_delete(&label) {
-            match sec {
-                WorkbenchSection::Story => {
-                    if idx < view.chapters.len() {
-                        view.chapters.remove(idx);
-                        renumber_chapters(view);
-                    }
-                }
-                WorkbenchSection::Characters => {
-                    if idx < view.characters.len() {
-                        view.characters.remove(idx);
-                        renumber_entries(&mut view.characters);
-                    }
-                }
-                WorkbenchSection::Worldbuilding => {
-                    if idx < view.worldbuilding.len() {
-                        view.worldbuilding.remove(idx);
-                        renumber_entries(&mut view.worldbuilding);
-                    }
-                }
-                WorkbenchSection::Resources => {}
-            }
-            if state.renaming_target == Some((sec, idx)) {
-                state.renaming_target = None;
-            }
-            view.adjust_tabs_on_remove(sec, idx);
+    // Acciones de la papelera (después de dibujar, para no mutar a media iteración).
+    if restore_sel {
+        let idxs = view.selection.indices(trash_cat);
+        view.restore_from_trash(&idxs);
+        doc.status.clear();
+        doc.dirty = true;
+    }
+    if purge_sel {
+        let idxs = view.selection.indices(trash_cat);
+        let msg = format!("{} {}", idxs.len(), tr.wb_selected_suffix);
+        if !idxs.is_empty() && doc.confirm_delete(&msg) {
+            view.purge_trash(&idxs);
+            // Lo borrado para siempre ya no se puede deshacer.
+            view.clear_undo_history();
+            doc.status.clear();
+            doc.dirty = true;
+        }
+    }
+    if empty_all && !view.trash.is_empty() && doc.confirm_delete(tr.wb_all_trash) {
+        let all: Vec<usize> = (0..view.trash.len()).collect();
+        view.purge_trash(&all);
+        view.clear_undo_history();
+        doc.status.clear();
+        doc.dirty = true;
+    }
+
+    // Borrar desde el workbench = mover a la papelera (sin confirmación, es recuperable).
+    if let Some((sec, idxs)) = delete_batch {
+        // Guarda lo editado antes de que los ítems salgan de la lista.
+        save_current_into_view(doc, view);
+        let snapshot = view.snapshot_workbench(&doc.text, &doc.format.header);
+
+        if view.move_many_to_trash(sec, &idxs) > 0 {
+            view.push_undo(snapshot);
+            state.renaming_target = None;
+            doc.status.clear();
             doc.dirty = true;
 
-            if let (Some(cur_sec), Some(cur_idx)) = (view.active_section, view.active_index) {
-                switch_to = Some((cur_sec, cur_idx));
-            } else if let Some(first) = view.open_tabs.first().copied() {
-                switch_to = Some((first.section, first.index));
-            } else {
-                view.has_pages = false;
-                doc.text.clear();
-                doc.format.header.clear();
+            if sec != WorkbenchSection::Resources {
+                if let (Some(cur_sec), Some(cur_idx)) = (view.active_section, view.active_index) {
+                    switch_to = Some((cur_sec, cur_idx));
+                } else if let Some(first) = view.open_tabs.first().copied() {
+                    switch_to = Some((first.section, first.index));
+                } else {
+                    view.has_pages = false;
+                    doc.text.clear();
+                    doc.format.header.clear();
+                }
             }
         }
     }

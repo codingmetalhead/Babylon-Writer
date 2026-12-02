@@ -42,6 +42,12 @@ impl NovelEditor {
         view.recent_files = load_recent_projects();
         view.theme.apply(&cc.egui_ctx);
 
+        // Los textos de la interfaz (Label) no se seleccionan ni muestran cursor de texto.
+        // Va después de `theme.apply` para que el tema no lo sobrescriba.
+        // Los TextEdit (hoja, renombrado) siguen siendo editables.
+        cc.egui_ctx
+            .style_mut(|s| s.interaction.selectable_labels = false);
+
         // En web no hay pantalla de inicio ni splash: se entra directo al editor.
         #[cfg(target_arch = "wasm32")]
         {
@@ -153,7 +159,20 @@ impl NovelEditor {
             chapters: self.view.chapters.clone(),
             characters: self.view.characters.clone(),
             worldbuilding: self.view.worldbuilding.clone(),
+            drafts: self.view.drafts.clone(),
+            outline: self.view.outline.clone(),
+            notes: self.view.notes.clone(),
+            categories: self.view.categories.clone(),
+            sticky_notes: self.view.sticky_notes.clone(),
             resources: self.view.resources.clone(),
+            book_author: self.view.book_author.clone(),
+            book_synopsis: self.view.book_synopsis.clone(),
+            book_tagline: self.view.book_tagline.clone(),
+            book_publisher: self.view.book_publisher.clone(),
+            book_year: self.view.book_year.clone(),
+            book_cover: self.view.book_cover.clone(),
+            book_back_cover: self.view.book_back_cover.clone(),
+            trash: self.view.trash.clone(),
             open_tabs: self.view.open_tabs.clone(),
             active_section: self.view.active_section,
             active_index: self.view.active_index,
@@ -164,7 +183,21 @@ impl NovelEditor {
         self.view.chapters = data.chapters;
         self.view.characters = data.characters;
         self.view.worldbuilding = data.worldbuilding;
+        self.view.drafts = data.drafts;
+        self.view.outline = data.outline;
+        self.view.notes = data.notes;
+        self.view.categories = data.categories;
+        self.view.sticky_notes = data.sticky_notes;
         self.view.resources = data.resources;
+        self.view.book_author = data.book_author;
+        self.view.book_synopsis = data.book_synopsis;
+        self.view.book_tagline = data.book_tagline;
+        self.view.book_publisher = data.book_publisher;
+        self.view.book_year = data.book_year;
+        self.view.book_cover = data.book_cover;
+        self.view.book_back_cover = data.book_back_cover;
+        self.view.trash = data.trash;
+        self.view.selection.clear();
         self.view.selected_resource = if self.view.resources.is_empty() {
             None
         } else {
@@ -173,10 +206,15 @@ impl NovelEditor {
         self.view.open_tabs = data.open_tabs;
         self.view.active_section = data.active_section;
         self.view.active_index = data.active_index;
+        self.view.clear_undo_history();
         self.view.workspace_empty = self.view.chapters.is_empty()
             && self.view.characters.is_empty()
             && self.view.worldbuilding.is_empty()
-            && self.view.resources.is_empty();
+            && self.view.drafts.is_empty()
+            && self.view.outline.is_empty()
+            && self.view.notes.is_empty()
+            && self.view.resources.is_empty()
+            && self.view.trash.is_empty();
 
         if let (Some(sec), Some(idx)) = (self.view.active_section, self.view.active_index) {
             if sec != WorkbenchSection::Resources {
@@ -214,69 +252,65 @@ impl NovelEditor {
                     }
                 }
             }
-            WorkbenchSection::Characters => {
-                if let Some(item) = self.view.characters.get_mut(idx) {
-                    item.text = self.doc.text.clone();
-                    if !self.doc.format.header.is_empty() || !item.title.is_empty() {
-                        item.title = self.doc.format.header.clone();
-                    }
-                }
-            }
-            WorkbenchSection::Worldbuilding => {
-                if let Some(item) = self.view.worldbuilding.get_mut(idx) {
-                    item.text = self.doc.text.clone();
-                    if !self.doc.format.header.is_empty() || !item.title.is_empty() {
-                        item.title = self.doc.format.header.clone();
-                    }
-                }
-            }
             WorkbenchSection::Resources => {}
+            _ => {
+                if let Some(item) = self.view.entry_mut(section, idx) {
+                    item.text = self.doc.text.clone();
+                    if !self.doc.format.header.is_empty() || !item.title.is_empty() {
+                        item.title = self.doc.format.header.clone();
+                    }
+                }
+            }
         }
     }
 
     /// Título visible de una pestaña.
     pub(crate) fn tab_title(&self, tab: OpenTab) -> String {
+        let icon = match tab.section {
+            WorkbenchSection::Resources => self
+                .view
+                .resources
+                .get(tab.index)
+                .map(|r| r.icon())
+                .unwrap_or_else(|| WorkbenchSection::Resources.item_icon()),
+            section => section.item_icon(),
+        };
         match tab.section {
             WorkbenchSection::Story => self
                 .view
                 .chapters
                 .get(tab.index)
-                .map(|c| format!("📄 {}", c.display_name(self.view.language)))
+                .map(|c| format!("{icon} {}", c.display_name(self.view.language)))
                 .unwrap_or_else(|| {
                     format!(
-                        "📄 {} {}",
+                        "{icon} {} {}",
                         self.view.language.chapter_label(),
                         tab.index + 1
                     )
                 }),
-            WorkbenchSection::Characters => self
+            WorkbenchSection::Characters
+            | WorkbenchSection::Worldbuilding
+            | WorkbenchSection::Drafts
+            | WorkbenchSection::Outline
+            | WorkbenchSection::Notes => self
                 .view
-                .characters
-                .get(tab.index)
-                .map(|c| format!("🪪 {}", c.display_name(self.view.language)))
+                .entry_ref(tab.section, tab.index)
+                .map(|c| format!("{icon} {}", c.display_name(self.view.language)))
                 .unwrap_or_else(|| {
                     format!(
-                        "🪪 {} {}",
-                        self.view.language.character_label(),
+                        "{icon} {} {}",
+                        self.view.language.section_item_label(tab.section),
                         tab.index + 1
                     )
-                }),
-            WorkbenchSection::Worldbuilding => self
-                .view
-                .worldbuilding
-                .get(tab.index)
-                .map(|c| format!("🌍 {}", c.display_name(self.view.language)))
-                .unwrap_or_else(|| {
-                    format!("🌍 {} {}", self.view.language.entry_label(), tab.index + 1)
                 }),
             WorkbenchSection::Resources => self
                 .view
                 .resources
                 .get(tab.index)
-                .map(|r| format!("🖼️ {}", r.display_name()))
+                .map(|r| format!("{icon} {}", r.display_name()))
                 .unwrap_or_else(|| {
                     format!(
-                        "🖼️ {} {}",
+                        "{icon} {} {}",
                         self.view.language.resource_label(),
                         tab.index + 1
                     )
@@ -292,15 +326,13 @@ impl NovelEditor {
                 .chapters
                 .get(tab.index)
                 .map(|i| (i.text.clone(), i.title.clone())),
-            WorkbenchSection::Characters => self
+            WorkbenchSection::Characters
+            | WorkbenchSection::Worldbuilding
+            | WorkbenchSection::Drafts
+            | WorkbenchSection::Outline
+            | WorkbenchSection::Notes => self
                 .view
-                .characters
-                .get(tab.index)
-                .map(|i| (i.text.clone(), i.title.clone())),
-            WorkbenchSection::Worldbuilding => self
-                .view
-                .worldbuilding
-                .get(tab.index)
+                .entry_ref(tab.section, tab.index)
                 .map(|i| (i.text.clone(), i.title.clone())),
             WorkbenchSection::Resources => None,
         }
@@ -322,20 +354,12 @@ impl NovelEditor {
                     }
                 }
             }
-            WorkbenchSection::Characters => {
-                if let Some(item) = self.view.characters.get_mut(tab.index) {
-                    if item.text != text {
-                        item.text = text;
-                        changed = true;
-                    }
-                    if item.title != title {
-                        item.title = title;
-                        changed = true;
-                    }
-                }
-            }
-            WorkbenchSection::Worldbuilding => {
-                if let Some(item) = self.view.worldbuilding.get_mut(tab.index) {
+            WorkbenchSection::Characters
+            | WorkbenchSection::Worldbuilding
+            | WorkbenchSection::Drafts
+            | WorkbenchSection::Outline
+            | WorkbenchSection::Notes => {
+                if let Some(item) = self.view.entry_mut(tab.section, tab.index) {
                     if item.text != text {
                         item.text = text;
                         changed = true;
@@ -602,11 +626,18 @@ impl NovelEditor {
                             };
 
                         let pages = if focused {
+                            // Panel enfocado: se edita la vista real para que las
+                            // notas/comentarios y demás cambios persistan (antes
+                            // se hacían sobre un clon y se descartaban).
+                            self.view.active_section = Some(tab.section);
+                            self.view.active_index = Some(tab.index);
+                            self.view.zoom = self.view.pane_zoom[pane];
+                            self.view.fit = self.view.pane_fit[pane];
                             ui.scope_builder(
                                 egui::UiBuilder::new()
                                     .max_rect(body)
                                     .id_salt(("pane_body", pane)),
-                                |ui| run_editor(ui, &mut self.doc, &mut pane_view),
+                                |ui| run_editor(ui, &mut self.doc, &mut self.view),
                             )
                             .inner
                         } else {
@@ -634,12 +665,13 @@ impl NovelEditor {
                         };
 
                         // Preservar zoom y fit por panel sin que un autoajuste global pise el zoom manual.
-                        self.view.pane_zoom[pane] = pane_view.zoom;
-                        self.view.pane_fit[pane] = pane_view.fit;
                         if focused {
-                            self.view.zoom = pane_view.zoom;
-                            self.view.fit = pane_view.fit;
+                            self.view.pane_zoom[pane] = self.view.zoom;
+                            self.view.pane_fit[pane] = self.view.fit;
                             focused_pages = pages;
+                        } else {
+                            self.view.pane_zoom[pane] = pane_view.zoom;
+                            self.view.pane_fit[pane] = pane_view.fit;
                         }
                     } else {
                         ui.painter().text(
@@ -855,15 +887,51 @@ impl NovelEditor {
         );
     }
 
+    /// Crea una entrada vacía en una categoría de texto y la abre.
+    fn create_new_entry(&mut self, section: WorkbenchSection) {
+        if !section.is_entry() {
+            return;
+        }
+        self.save_active_item();
+
+        let label = self.view.language.section_item_label(section);
+        let num = self.view.section_len(section) + 1;
+        let entry = WorkbenchEntry::new(num, label, String::new(), String::new());
+        match section {
+            WorkbenchSection::Characters => self.view.characters.push(entry),
+            WorkbenchSection::Worldbuilding => self.view.worldbuilding.push(entry),
+            WorkbenchSection::Drafts => self.view.drafts.push(entry),
+            WorkbenchSection::Outline => self.view.outline.push(entry),
+            WorkbenchSection::Notes => self.view.notes.push(entry),
+            WorkbenchSection::Story | WorkbenchSection::Resources => return,
+        }
+        let new_idx = self.view.section_len(section) - 1;
+        if !self.view.categories.contains(&section) {
+            self.view.categories.push(section);
+        }
+
+        self.view.workspace_empty = false;
+        self.doc.dirty = true;
+        open_and_focus_tab(section, new_idx, &mut self.doc, &mut self.view);
+    }
+
     pub(crate) fn reset_project_sections(&mut self) {
         self.view.chapters.clear();
         self.view.characters.clear();
         self.view.worldbuilding.clear();
+        self.view.drafts.clear();
+        self.view.outline.clear();
+        self.view.notes.clear();
+        self.view.categories = crate::settings::default_categories();
+        self.view.sticky_notes.clear();
         self.view.resources.clear();
         self.view.selected_resource = None;
+        self.view.trash.clear();
+        self.view.selection.clear();
         self.view.open_tabs.clear();
         self.view.active_section = None;
         self.view.active_index = None;
+        self.view.clear_undo_history();
     }
 }
 
@@ -936,28 +1004,39 @@ impl eframe::App for NovelEditor {
             self.view.focus_mode = false;
             actions.toggle_focus = false;
         }
+        if escape_pressed && self.view.view_mode.is_reader() {
+            self.view.view_mode = ViewMode::Workspace;
+        }
 
         if !self.view.focus_mode {
             ui::toolbar::show(ctx, &mut self.view);
-            if self.view.view_mode == ViewMode::Workspace {
-                ui::menu::show(ctx, &self.doc, &mut self.view, &mut actions);
-                ui::workspace::show(ctx, &mut self.doc, &mut self.view, &mut actions);
-                ui::status_bar::show(ctx, &self.doc, &mut self.view, self.pages);
-                if self.view.show_panel {
-                    ui::panel::show(ctx, &mut self.doc, &mut self.view, self.pages);
+            match self.view.view_mode {
+                ViewMode::Workspace => {
+                    ui::menu::show(ctx, &self.doc, &mut self.view, &mut actions);
+                    ui::workspace::show(ctx, &mut self.doc, &mut self.view, &mut actions);
+                    ui::status_bar::show(ctx, &mut self.doc, &mut self.view, self.pages);
+                    if self.view.show_panel {
+                        ui::panel::show(ctx, &mut self.doc, &mut self.view, self.pages);
+                    }
+                    ui::notes::show_panel(ctx, &mut self.view);
+                    self.show_tabs_bar(ctx);
                 }
-                self.show_tabs_bar(ctx);
+                ViewMode::Board => {}
+                ViewMode::Preview => ui::publication::show(ctx, &mut self.doc, &mut self.view),
             }
         }
 
         self.apply(ctx, actions);
 
         if self.view.view_mode == ViewMode::Board {
-            if let Some((section, index)) = ui::board::show(ctx, &mut self.view) {
+            let format = self.view.effective_format(&self.doc.format);
+            if let Some((section, index)) = ui::board::show(ctx, &mut self.view, &format) {
                 self.save_active_item();
                 open_and_focus_tab(section, index, &mut self.doc, &mut self.view);
                 self.view.view_mode = ViewMode::Workspace;
             }
+        } else if self.view.view_mode.is_reader() {
+            // La lectura / vista previa ya se dibujó arriba, sin paneles de edición.
         } else if self.view.has_pages {
             self.show_editor_panes(ctx);
             self.save_active_item();
@@ -999,6 +1078,9 @@ impl NovelEditor {
         }
         if a.new_world_entry {
             self.create_new_world_entry();
+        }
+        if let Some(section) = a.new_entry {
+            self.create_new_entry(section);
         }
         if a.open {
             #[cfg(target_arch = "wasm32")]
@@ -1046,6 +1128,26 @@ impl NovelEditor {
         }
         if a.toggle_focus {
             self.view.focus_mode = !self.view.focus_mode;
+        }
+        if a.undo {
+            self.save_active_item();
+            if self
+                .view
+                .undo_workbench(&mut self.doc.text, &mut self.doc.format.header)
+            {
+                self.doc.status.clear();
+                self.doc.dirty = true;
+            }
+        }
+        if a.redo {
+            self.save_active_item();
+            if self
+                .view
+                .redo_workbench(&mut self.doc.text, &mut self.doc.format.header)
+            {
+                self.doc.status.clear();
+                self.doc.dirty = true;
+            }
         }
         if a.zoom_step != 0 {
             let hovered = ctx

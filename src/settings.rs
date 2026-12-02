@@ -1,6 +1,8 @@
 use crate::{i18n::Language, theme::Palette};
-use eframe::egui::{pos2, vec2, Color32, FontFamily, FontId, Pos2, Vec2};
+use egui_remixicon::icons;
+use eframe::egui::{pos2, vec2, Color32, FontFamily, FontId, Modifiers, Pos2, Vec2};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 /// Píxeles por milímetro a zoom 100 % (96 dpi).
@@ -45,6 +47,15 @@ pub enum ViewMode {
     Workspace,
     /// Pizarra 3D con los papeles del proyecto y sus hilos.
     Board,
+    /// Vista previa de publicación: portada, índice, capítulos y contraportada.
+    Preview,
+}
+
+impl ViewMode {
+    /// Modos que solo muestran el libro y no permiten editar la hoja.
+    pub fn is_reader(self) -> bool {
+        matches!(self, Self::Preview)
+    }
 }
 
 /// Distribución de la zona de edición: una o varias páginas a la vez.
@@ -80,12 +91,94 @@ impl SplitLayout {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum WorkbenchSection {
     Story,
     Characters,
     Worldbuilding,
+    Drafts,
+    Outline,
+    Notes,
     Resources,
+}
+
+/// Categorías disponibles para añadir al workbench, en el orden del menú.
+pub const CREATABLE_SECTIONS: [WorkbenchSection; 7] = [
+    WorkbenchSection::Story,
+    WorkbenchSection::Characters,
+    WorkbenchSection::Worldbuilding,
+    WorkbenchSection::Drafts,
+    WorkbenchSection::Outline,
+    WorkbenchSection::Notes,
+    WorkbenchSection::Resources,
+];
+
+/// Categorías por defecto de un proyecto nuevo completo.
+pub fn default_categories() -> Vec<WorkbenchSection> {
+    CREATABLE_SECTIONS.to_vec()
+}
+
+/// Categorías de los proyectos antiguos que aún no guardaban la lista.
+pub fn legacy_categories() -> Vec<WorkbenchSection> {
+    vec![
+        WorkbenchSection::Story,
+        WorkbenchSection::Characters,
+        WorkbenchSection::Worldbuilding,
+        WorkbenchSection::Resources,
+    ]
+}
+
+impl WorkbenchSection {
+    /// Icono de la categoría: cabeceras del workbench, pestañas y pizarra.
+    pub fn icon(self) -> &'static str {
+        match self {
+            Self::Story => icons::BOOK_OPEN_LINE,
+            Self::Characters => icons::USER_3_LINE,
+            Self::Worldbuilding => icons::MAP_LINE,
+            Self::Drafts => icons::DRAFT_LINE,
+            Self::Outline => icons::LIST_CHECK,
+            Self::Notes => icons::STICKY_NOTE_LINE,
+            Self::Resources => icons::FOLDER_OPEN_LINE,
+        }
+    }
+
+    /// Icono de los elementos que viven dentro de la categoría.
+    pub fn item_icon(self) -> &'static str {
+        match self {
+            Self::Story => icons::FILE_EDIT_LINE,
+            Self::Characters => icons::ID_CARD_LINE,
+            Self::Worldbuilding => icons::EARTH_LINE,
+            Self::Drafts => icons::EDIT_LINE,
+            Self::Outline => icons::LIST_UNORDERED,
+            Self::Notes => icons::STICKY_NOTE_LINE,
+            Self::Resources => icons::FILE_LINE,
+        }
+    }
+
+    /// Categorías cuyos ítems son `WorkbenchEntry` (texto libre con título).
+    pub fn is_entry(self) -> bool {
+        matches!(
+            self,
+            Self::Characters
+                | Self::Worldbuilding
+                | Self::Drafts
+                | Self::Outline
+                | Self::Notes
+        )
+    }
+
+    /// Índice estable para arrays de estado (por ejemplo, el plegado).
+    pub fn idx(self) -> usize {
+        match self {
+            Self::Story => 0,
+            Self::Characters => 1,
+            Self::Worldbuilding => 2,
+            Self::Drafts => 3,
+            Self::Outline => 4,
+            Self::Notes => 5,
+            Self::Resources => 6,
+        }
+    }
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -110,6 +203,24 @@ impl ResourceItem {
             self.file_name.clone()
         } else {
             clean.to_owned()
+        }
+    }
+
+    /// Icono según el tipo de archivo del recurso.
+    pub fn icon(&self) -> &'static str {
+        if self.is_image {
+            return icons::FILE_IMAGE_LINE;
+        }
+        match Path::new(&self.file_name)
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|e| e.to_ascii_lowercase())
+            .as_deref()
+        {
+            Some("pdf") => icons::FILE_PDF_LINE,
+            Some("txt" | "md" | "markdown") => icons::FILE_TEXT_LINE,
+            Some("doc" | "docx" | "odt" | "rtf") => icons::FILE_WORD_LINE,
+            _ => icons::FILE_LINE,
         }
     }
 
@@ -217,6 +328,230 @@ impl WorkbenchEntry {
     }
 }
 
+/// Nota adhesiva 3D anclada a un punto de la hoja.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct StickyNote {
+    pub id: u64,
+    /// Comentario editable del usuario.
+    pub text: String,
+    /// Texto seleccionado al crear un comentario (vacío en notas normales).
+    #[serde(default)]
+    pub quote: String,
+    /// Rango de caracteres del texto comentado (para subrayarlo).
+    #[serde(default)]
+    pub sel_start: usize,
+    #[serde(default)]
+    pub sel_end: usize,
+    /// Fecha de creación en segundos Unix (0 si es desconocida).
+    #[serde(default)]
+    pub created_at: i64,
+    /// Índice de color en la paleta de notas.
+    pub color: u8,
+    /// Página del ítem donde está pegada.
+    pub page: usize,
+    /// Ítem al que pertenece (categoría e índice dentro de ella).
+    #[serde(default)]
+    pub section: Option<WorkbenchSection>,
+    #[serde(default)]
+    pub index: Option<usize>,
+    /// Posición normalizada (0..1) del ancla dentro de la hoja.
+    pub x: f32,
+    pub y: f32,
+    /// Si el usuario movió el papelito, su posición guardada (relativa a la hoja).
+    #[serde(default)]
+    pub note_pos: bool,
+    #[serde(default)]
+    pub note_x: f32,
+    #[serde(default)]
+    pub note_y: f32,
+    /// Profundidad: a mayor valor, más al frente.
+    pub depth: f32,
+}
+
+impl StickyNote {
+    pub fn belongs_to(&self, section: Option<WorkbenchSection>, index: Option<usize>) -> bool {
+        self.section == section && self.index == index
+    }
+}
+
+/// Elemento enviado a la papelera.
+#[derive(Clone, Serialize, Deserialize)]
+pub enum TrashedItem {
+    Chapter(ChapterItem),
+    Character(WorkbenchEntry),
+    World(WorkbenchEntry),
+    Draft(WorkbenchEntry),
+    Outline(WorkbenchEntry),
+    Note(WorkbenchEntry),
+    Resource(ResourceItem),
+}
+
+impl TrashedItem {
+    pub fn display_name(&self, lang: Language) -> String {
+        match self {
+            Self::Chapter(c) => format!(
+                "{} {}",
+                WorkbenchSection::Story.item_icon(),
+                c.display_name(lang)
+            ),
+            Self::Character(e) => format!(
+                "{} {}",
+                WorkbenchSection::Characters.item_icon(),
+                e.display_name(lang)
+            ),
+            Self::World(e) => format!(
+                "{} {}",
+                WorkbenchSection::Worldbuilding.item_icon(),
+                e.display_name(lang)
+            ),
+            Self::Draft(e) => format!(
+                "{} {}",
+                WorkbenchSection::Drafts.item_icon(),
+                e.display_name(lang)
+            ),
+            Self::Outline(e) => format!(
+                "{} {}",
+                WorkbenchSection::Outline.item_icon(),
+                e.display_name(lang)
+            ),
+            Self::Note(e) => format!(
+                "{} {}",
+                WorkbenchSection::Notes.item_icon(),
+                e.display_name(lang)
+            ),
+            Self::Resource(r) => format!(
+                "{} {}",
+                WorkbenchSection::Resources.item_icon(),
+                r.display_name()
+            ),
+        }
+    }
+}
+
+/// Categoría del workbench a la que pertenece la selección múltiple.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum SelectionCategory {
+    Story,
+    Characters,
+    Worldbuilding,
+    Drafts,
+    Outline,
+    Notes,
+    Resources,
+    Trash,
+}
+
+impl SelectionCategory {
+    pub fn from_section(section: WorkbenchSection) -> Self {
+        match section {
+            WorkbenchSection::Story => Self::Story,
+            WorkbenchSection::Characters => Self::Characters,
+            WorkbenchSection::Worldbuilding => Self::Worldbuilding,
+            WorkbenchSection::Drafts => Self::Drafts,
+            WorkbenchSection::Outline => Self::Outline,
+            WorkbenchSection::Notes => Self::Notes,
+            WorkbenchSection::Resources => Self::Resources,
+        }
+    }
+
+    pub fn section(self) -> Option<WorkbenchSection> {
+        match self {
+            Self::Story => Some(WorkbenchSection::Story),
+            Self::Characters => Some(WorkbenchSection::Characters),
+            Self::Worldbuilding => Some(WorkbenchSection::Worldbuilding),
+            Self::Drafts => Some(WorkbenchSection::Drafts),
+            Self::Outline => Some(WorkbenchSection::Outline),
+            Self::Notes => Some(WorkbenchSection::Notes),
+            Self::Resources => Some(WorkbenchSection::Resources),
+            Self::Trash => None,
+        }
+    }
+}
+
+/// Selección múltiple del workbench. Solo puede haber ítems de UNA categoría a la vez:
+/// al pulsar en otra categoría, la selección anterior se descarta.
+#[derive(Clone, Default)]
+pub struct Selection {
+    category: Option<SelectionCategory>,
+    items: BTreeSet<usize>,
+    anchor: Option<usize>,
+}
+
+impl Selection {
+    pub fn clear(&mut self) {
+        self.category = None;
+        self.items.clear();
+        self.anchor = None;
+    }
+
+    pub fn category(&self) -> Option<SelectionCategory> {
+        if self.items.is_empty() {
+            None
+        } else {
+            self.category
+        }
+    }
+
+    /// ¿La selección actual (no vacía) pertenece a esta categoría?
+    pub fn owns(&self, cat: SelectionCategory) -> bool {
+        self.category == Some(cat) && !self.items.is_empty()
+    }
+
+    pub fn contains(&self, cat: SelectionCategory, idx: usize) -> bool {
+        self.category == Some(cat) && self.items.contains(&idx)
+    }
+
+    pub fn indices(&self, cat: SelectionCategory) -> Vec<usize> {
+        if self.category == Some(cat) {
+            self.items.iter().copied().collect()
+        } else {
+            Vec::new()
+        }
+    }
+
+    /// Clic estilo explorador: clic = solo ese; Ctrl/Cmd = alterna; Shift = rango desde el ancla
+    /// (Ctrl+Shift suma el rango). `baseline` es el ítem abierto de esa categoría: si se empieza
+    /// a multiseleccionar con Ctrl/Shift, entra en la selección como punto de partida.
+    pub fn click(
+        &mut self,
+        cat: SelectionCategory,
+        idx: usize,
+        mods: Modifiers,
+        baseline: Option<usize>,
+    ) {
+        let multi = mods.shift || mods.command;
+        if self.category != Some(cat) || self.items.is_empty() {
+            self.items.clear();
+            self.anchor = None;
+            self.category = Some(cat);
+            if multi {
+                if let Some(b) = baseline {
+                    self.items.insert(b);
+                    self.anchor = Some(b);
+                }
+            }
+        }
+
+        if mods.shift {
+            let a = *self.anchor.get_or_insert(idx);
+            let (lo, hi) = (a.min(idx), a.max(idx));
+            if !mods.command {
+                self.items.clear();
+            }
+            self.items.extend(lo..=hi);
+        } else if mods.command {
+            if !self.items.remove(&idx) {
+                self.items.insert(idx);
+            }
+            self.anchor = Some(idx);
+        } else {
+            self.items.clear();
+            self.items.insert(idx);
+            self.anchor = Some(idx);
+        }
+    }
+}
+
 pub fn character_sheet_template(index: usize, lang: Language) -> String {
     lang.character_sheet_template(index)
 }
@@ -294,10 +629,120 @@ impl Paper {
     }
 }
 
+/// Posición de la imagen destacada dentro de la hoja. La cuadrícula del panel
+/// ofrece las nueve anclas clásicas (centro, cuatro lados y cuatro esquinas).
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum ImagePlacement {
+    /// Sin imagen destacada.
+    #[default]
+    None,
+    TopLeft,
+    Top,
+    TopRight,
+    Left,
+    Center,
+    Right,
+    BottomLeft,
+    Bottom,
+    BottomRight,
+    /// Portada a página completa; el texto empieza en la página siguiente.
+    FullPage,
+    /// Posición desconocida de una versión anterior; se trata como `Top`.
+    #[serde(other)]
+    Legacy,
+}
+
+impl ImagePlacement {
+    pub const ALL: [Self; 10] = [
+        Self::TopLeft,
+        Self::Top,
+        Self::TopRight,
+        Self::Left,
+        Self::Center,
+        Self::Right,
+        Self::BottomLeft,
+        Self::Bottom,
+        Self::BottomRight,
+        Self::FullPage,
+    ];
+
+    pub fn name(self, lang: Language) -> &'static str {
+        let tr = lang.tr();
+        match self {
+            Self::None | Self::Legacy => tr.page_image_none,
+            Self::TopLeft => tr.page_image_top_left,
+            Self::Top => tr.page_image_top,
+            Self::TopRight => tr.page_image_top_right,
+            Self::Left => tr.page_image_left,
+            Self::Center => tr.page_image_center,
+            Self::Right => tr.page_image_right,
+            Self::BottomLeft => tr.page_image_bottom_left,
+            Self::Bottom => tr.page_image_bottom,
+            Self::BottomRight => tr.page_image_bottom_right,
+            Self::FullPage => tr.page_image_full,
+        }
+    }
+
+    /// Ocupa la hoja entera y empuja el texto a la página siguiente.
+    pub fn is_full_page(self) -> bool {
+        self == Self::FullPage
+    }
+
+    /// Columna (0 = izquierda, 1 = centro, 2 = derecha) y fila de la cuadrícula.
+    pub fn cell(self) -> Option<(u8, u8)> {
+        Some(match self {
+            Self::TopLeft => (0, 0),
+            Self::Top => (1, 0),
+            Self::TopRight => (2, 0),
+            Self::Left => (0, 1),
+            Self::Center => (1, 1),
+            Self::Right => (2, 1),
+            Self::BottomLeft => (0, 2),
+            Self::Bottom => (1, 2),
+            Self::BottomRight => (2, 2),
+            Self::None | Self::FullPage | Self::Legacy => return None,
+        })
+    }
+
+    pub fn from_cell(col: u8, row: u8) -> Self {
+        match (col, row) {
+            (0, 0) => Self::TopLeft,
+            (1, 0) => Self::Top,
+            (2, 0) => Self::TopRight,
+            (0, 1) => Self::Left,
+            (1, 1) => Self::Center,
+            (2, 1) => Self::Right,
+            (0, 2) => Self::BottomLeft,
+            (1, 2) => Self::Bottom,
+            _ => Self::BottomRight,
+        }
+    }
+}
+
+/// Punto del texto donde se ancla la imagen: un párrafo, una línea visual y un lado.
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct ImageAnchor {
+    /// Índice de párrafo (línea del documento) donde empieza la imagen.
+    pub paragraph: usize,
+    /// Fila visual dentro del párrafo, para poder bajarla en textos largos.
+    pub line: usize,
+    /// `true`: imagen a la derecha, texto a la izquierda. `false`: al revés.
+    pub right: bool,
+}
+
 /// Formato del documento. Se guarda dentro del proyecto `.novel` (y en `<archivo>.formato.json` al abrir legacy).
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PageFormat {
+    /// Imagen destacada: nombre de archivo de un recurso de tipo imagen.
+    pub illustration: Option<String>,
+    /// Modo de imagen: `None`, `FullPage` o un valor heredado.
+    pub image_placement: ImagePlacement,
+    /// Párrafo y lado donde flota la imagen, con el texto ajustado alrededor.
+    pub image_anchor: Option<ImageAnchor>,
+    /// Ancho de la imagen como % del ancho útil.
+    pub image_scale: f32,
     // Hoja (mm)
     pub width: f32,
     pub height: f32,
@@ -329,6 +774,10 @@ pub struct PageFormat {
 impl Default for PageFormat {
     fn default() -> Self {
         Self {
+            illustration: None,
+            image_placement: ImagePlacement::None,
+            image_anchor: None,
+            image_scale: 45.0,
             width: 148.0,
             height: 210.0,
             margin_top: 24.0,
@@ -406,7 +855,35 @@ impl PageFormat {
 
         self.line_spacing = self.line_spacing.clamp(1.0, 3.0);
         self.paragraph_indent = self.paragraph_indent.clamp(0.0, 25.0);
+        self.image_scale = self.image_scale.clamp(15.0, 70.0);
     }
+}
+
+/// Foto del workbench antes/después de una operación. Se usa para deshacer y
+/// rehacer borrados sin depender de índices de la papelera.
+#[derive(Clone)]
+pub struct WorkbenchSnapshot {
+    chapters: Vec<ChapterItem>,
+    characters: Vec<WorkbenchEntry>,
+    worldbuilding: Vec<WorkbenchEntry>,
+    drafts: Vec<WorkbenchEntry>,
+    outline: Vec<WorkbenchEntry>,
+    notes: Vec<WorkbenchEntry>,
+    categories: Vec<WorkbenchSection>,
+    sticky_notes: Vec<StickyNote>,
+    resources: Vec<ResourceItem>,
+    trash: Vec<TrashedItem>,
+    selected_resource: Option<usize>,
+    selection: Selection,
+    active_section: Option<WorkbenchSection>,
+    active_index: Option<usize>,
+    open_tabs: Vec<OpenTab>,
+    pane_tabs: [Option<OpenTab>; 4],
+    focused_pane: usize,
+    has_pages: bool,
+    workspace_empty: bool,
+    text: String,
+    header: String,
 }
 
 /// Ajustes de pantalla (no cambian el documento).
@@ -446,8 +923,38 @@ pub struct ViewSettings {
     pub chapters: Vec<ChapterItem>,
     pub characters: Vec<WorkbenchEntry>,
     pub worldbuilding: Vec<WorkbenchEntry>,
+    pub drafts: Vec<WorkbenchEntry>,
+    pub outline: Vec<WorkbenchEntry>,
+    pub notes: Vec<WorkbenchEntry>,
+    /// Categorías visibles en el workbench, en su orden. La papelera siempre se muestra.
+    pub categories: Vec<WorkbenchSection>,
+    /// Notas adhesivas 3D ancladas a las hojas.
+    pub sticky_notes: Vec<StickyNote>,
+    /// Panel de notas visible.
+    pub show_notes: bool,
+    /// Dibujar las notas adheridas sobre la hoja.
+    pub show_notes_on_page: bool,
+    /// Modo de colocación: el próximo clic sobre la hoja pega una nota.
+    pub notes_placing: bool,
+    /// Metadatos para la vista previa de publicación / portada.
+    pub book_author: String,
+    pub book_synopsis: String,
+    pub book_tagline: String,
+    pub book_publisher: String,
+    pub book_year: String,
+    /// Archivo de imagen (dentro de `resources`) usado como portada.
+    pub book_cover: Option<String>,
+    /// Archivo de imagen usado como contraportada.
+    pub book_back_cover: Option<String>,
     pub resources: Vec<ResourceItem>,
     pub selected_resource: Option<usize>,
+    /// Papelera: elementos borrados que aún se pueden restaurar.
+    pub trash: Vec<TrashedItem>,
+    /// Historial de borrados para Ctrl+Z / Ctrl+Y (no se guarda en el .novel).
+    pub undo_stack: Vec<WorkbenchSnapshot>,
+    pub redo_stack: Vec<WorkbenchSnapshot>,
+    /// Selección múltiple del workbench (una sola categoría a la vez).
+    pub selection: Selection,
     pub active_section: Option<WorkbenchSection>,
     pub active_index: Option<usize>,
     pub open_tabs: Vec<OpenTab>,
@@ -499,8 +1006,27 @@ impl ViewSettings {
             chapters: Vec::new(),
             characters: Vec::new(),
             worldbuilding: Vec::new(),
+            drafts: Vec::new(),
+            outline: Vec::new(),
+            notes: Vec::new(),
+            categories: legacy_categories(),
+            sticky_notes: Vec::new(),
+            show_notes: false,
+            show_notes_on_page: true,
+            notes_placing: false,
+            book_author: String::new(),
+            book_synopsis: String::new(),
+            book_tagline: String::new(),
+            book_publisher: String::new(),
+            book_year: String::new(),
+            book_cover: None,
+            book_back_cover: None,
             resources: Vec::new(),
             selected_resource: None,
+            trash: Vec::new(),
+            undo_stack: Vec::new(),
+            redo_stack: Vec::new(),
+            selection: Selection::default(),
             active_section: None,
             active_index: None,
             open_tabs: Vec::new(),
@@ -521,6 +1047,100 @@ impl ViewSettings {
         }
 
         settings
+    }
+
+    /// Captura el estado del workbench y del texto visible para el historial.
+    pub fn snapshot_workbench(&self, text: &str, header: &str) -> WorkbenchSnapshot {
+        WorkbenchSnapshot {
+            chapters: self.chapters.clone(),
+            characters: self.characters.clone(),
+            worldbuilding: self.worldbuilding.clone(),
+            drafts: self.drafts.clone(),
+            outline: self.outline.clone(),
+            notes: self.notes.clone(),
+            categories: self.categories.clone(),
+            sticky_notes: self.sticky_notes.clone(),
+            resources: self.resources.clone(),
+            trash: self.trash.clone(),
+            selected_resource: self.selected_resource,
+            selection: self.selection.clone(),
+            active_section: self.active_section,
+            active_index: self.active_index,
+            open_tabs: self.open_tabs.clone(),
+            pane_tabs: self.pane_tabs,
+            focused_pane: self.focused_pane,
+            has_pages: self.has_pages,
+            workspace_empty: self.workspace_empty,
+            text: text.to_owned(),
+            header: header.to_owned(),
+        }
+    }
+
+    /// Guarda un estado previo a un borrado. Cualquier borrado nuevo invalida
+    /// el rehacer, igual que en un editor de texto.
+    pub fn push_undo(&mut self, snapshot: WorkbenchSnapshot) {
+        self.undo_stack.push(snapshot);
+        if self.undo_stack.len() > 64 {
+            self.undo_stack.remove(0);
+        }
+        self.redo_stack.clear();
+    }
+
+    pub fn undo_workbench(&mut self, text: &mut String, header: &mut String) -> bool {
+        let Some(previous) = self.undo_stack.pop() else {
+            return false;
+        };
+        let current = self.snapshot_workbench(text, header);
+        self.redo_stack.push(current);
+        self.restore_workbench(previous, text, header);
+        true
+    }
+
+    pub fn redo_workbench(&mut self, text: &mut String, header: &mut String) -> bool {
+        let Some(next) = self.redo_stack.pop() else {
+            return false;
+        };
+        let current = self.snapshot_workbench(text, header);
+        self.undo_stack.push(current);
+        self.restore_workbench(next, text, header);
+        true
+    }
+
+    /// Invalida el historial (al vaciar la papelera, borrar algo para siempre
+    /// o cargar otro proyecto).
+    pub fn clear_undo_history(&mut self) {
+        self.undo_stack.clear();
+        self.redo_stack.clear();
+    }
+
+    fn restore_workbench(
+        &mut self,
+        snapshot: WorkbenchSnapshot,
+        text: &mut String,
+        header: &mut String,
+    ) {
+        self.chapters = snapshot.chapters;
+        self.characters = snapshot.characters;
+        self.worldbuilding = snapshot.worldbuilding;
+        self.drafts = snapshot.drafts;
+        self.outline = snapshot.outline;
+        self.notes = snapshot.notes;
+        self.categories = snapshot.categories;
+        self.sticky_notes = snapshot.sticky_notes;
+        self.resources = snapshot.resources;
+        self.trash = snapshot.trash;
+        self.selected_resource = snapshot.selected_resource;
+        self.selection = snapshot.selection;
+        self.active_section = snapshot.active_section;
+        self.active_index = snapshot.active_index;
+        self.open_tabs = snapshot.open_tabs;
+        self.pane_tabs = snapshot.pane_tabs;
+        self.focused_pane = snapshot.focused_pane;
+        self.has_pages = snapshot.has_pages;
+        self.workspace_empty = snapshot.workspace_empty;
+        *text = snapshot.text;
+        *header = snapshot.header;
+        self.sync_panes();
     }
 
     pub fn set_pane_zoom(&mut self, pane: usize, zoom: f32) {
@@ -578,6 +1198,173 @@ impl ViewSettings {
                 }
             }
         }
+    }
+
+    /// Entrada de texto de una categoría `WorkbenchEntry`, si existe.
+    pub fn entry_ref(&self, section: WorkbenchSection, idx: usize) -> Option<&WorkbenchEntry> {
+        match section {
+            WorkbenchSection::Characters => self.characters.get(idx),
+            WorkbenchSection::Worldbuilding => self.worldbuilding.get(idx),
+            WorkbenchSection::Drafts => self.drafts.get(idx),
+            WorkbenchSection::Outline => self.outline.get(idx),
+            WorkbenchSection::Notes => self.notes.get(idx),
+            WorkbenchSection::Story | WorkbenchSection::Resources => None,
+        }
+    }
+
+    /// Entrada de texto mutable de una categoría `WorkbenchEntry`, si existe.
+    pub fn entry_mut(
+        &mut self,
+        section: WorkbenchSection,
+        idx: usize,
+    ) -> Option<&mut WorkbenchEntry> {
+        match section {
+            WorkbenchSection::Characters => self.characters.get_mut(idx),
+            WorkbenchSection::Worldbuilding => self.worldbuilding.get_mut(idx),
+            WorkbenchSection::Drafts => self.drafts.get_mut(idx),
+            WorkbenchSection::Outline => self.outline.get_mut(idx),
+            WorkbenchSection::Notes => self.notes.get_mut(idx),
+            WorkbenchSection::Story | WorkbenchSection::Resources => None,
+        }
+    }
+
+    /// Número de ítems de una categoría.
+    pub fn section_len(&self, section: WorkbenchSection) -> usize {
+        match section {
+            WorkbenchSection::Story => self.chapters.len(),
+            WorkbenchSection::Characters => self.characters.len(),
+            WorkbenchSection::Worldbuilding => self.worldbuilding.len(),
+            WorkbenchSection::Drafts => self.drafts.len(),
+            WorkbenchSection::Outline => self.outline.len(),
+            WorkbenchSection::Notes => self.notes.len(),
+            WorkbenchSection::Resources => self.resources.len(),
+        }
+    }
+
+    fn renumber_all(&mut self) {
+        for (i, c) in self.chapters.iter_mut().enumerate() {
+            c.index = i + 1;
+        }
+        for (i, e) in self.characters.iter_mut().enumerate() {
+            e.index = i + 1;
+        }
+        for (i, e) in self.worldbuilding.iter_mut().enumerate() {
+            e.index = i + 1;
+        }
+        for (i, e) in self.drafts.iter_mut().enumerate() {
+            e.index = i + 1;
+        }
+        for (i, e) in self.outline.iter_mut().enumerate() {
+            e.index = i + 1;
+        }
+        for (i, e) in self.notes.iter_mut().enumerate() {
+            e.index = i + 1;
+        }
+    }
+
+    /// Mueve varios ítems de una sección a la papelera (conservando su orden relativo).
+    /// Devuelve cuántos se movieron.
+    pub fn move_many_to_trash(&mut self, section: WorkbenchSection, indices: &[usize]) -> usize {
+        let mut idxs = indices.to_vec();
+        idxs.sort_unstable();
+        idxs.dedup();
+
+        let mut moved = Vec::new();
+        // De mayor a menor índice para que los índices pendientes no se desplacen.
+        for &i in idxs.iter().rev() {
+            let item = match section {
+                WorkbenchSection::Story if i < self.chapters.len() => {
+                    TrashedItem::Chapter(self.chapters.remove(i))
+                }
+                WorkbenchSection::Characters if i < self.characters.len() => {
+                    TrashedItem::Character(self.characters.remove(i))
+                }
+                WorkbenchSection::Worldbuilding if i < self.worldbuilding.len() => {
+                    TrashedItem::World(self.worldbuilding.remove(i))
+                }
+                WorkbenchSection::Drafts if i < self.drafts.len() => {
+                    TrashedItem::Draft(self.drafts.remove(i))
+                }
+                WorkbenchSection::Outline if i < self.outline.len() => {
+                    TrashedItem::Outline(self.outline.remove(i))
+                }
+                WorkbenchSection::Notes if i < self.notes.len() => {
+                    TrashedItem::Note(self.notes.remove(i))
+                }
+                WorkbenchSection::Resources if i < self.resources.len() => {
+                    TrashedItem::Resource(self.resources.remove(i))
+                }
+                _ => continue,
+            };
+            self.adjust_tabs_on_remove(section, i);
+            moved.push(item);
+        }
+        moved.reverse();
+        let count = moved.len();
+        self.renumber_all();
+        self.trash.extend(moved);
+        self.selection.clear();
+        if section == WorkbenchSection::Resources {
+            self.selected_resource = None;
+        }
+        count
+    }
+
+    /// Quita de la papelera los índices dados y devuelve los ítems (en su orden original).
+    fn take_from_trash(&mut self, indices: &[usize]) -> Vec<TrashedItem> {
+        let mut idxs = indices.to_vec();
+        idxs.sort_unstable();
+        idxs.dedup();
+        let mut items = Vec::new();
+        for &i in idxs.iter().rev() {
+            if i < self.trash.len() {
+                items.push(self.trash.remove(i));
+            }
+        }
+        items.reverse();
+        self.selection.clear();
+        items
+    }
+
+    /// Restaura los ítems al final de su sección (así no se desplazan los índices de las pestañas).
+    pub fn restore_from_trash(&mut self, indices: &[usize]) {
+        for item in self.take_from_trash(indices) {
+            match item {
+                TrashedItem::Chapter(mut c) => {
+                    c.index = self.chapters.len() + 1;
+                    self.chapters.push(c);
+                }
+                TrashedItem::Character(mut e) => {
+                    e.index = self.characters.len() + 1;
+                    self.characters.push(e);
+                }
+                TrashedItem::World(mut e) => {
+                    e.index = self.worldbuilding.len() + 1;
+                    self.worldbuilding.push(e);
+                }
+                TrashedItem::Draft(mut e) => {
+                    e.index = self.drafts.len() + 1;
+                    self.drafts.push(e);
+                }
+                TrashedItem::Outline(mut e) => {
+                    e.index = self.outline.len() + 1;
+                    self.outline.push(e);
+                }
+                TrashedItem::Note(mut e) => {
+                    e.index = self.notes.len() + 1;
+                    self.notes.push(e);
+                }
+                TrashedItem::Resource(r) => {
+                    self.resources.push(r);
+                }
+            }
+        }
+        self.workspace_empty = false;
+    }
+
+    /// Elimina definitivamente los ítems indicados de la papelera.
+    pub fn purge_trash(&mut self, indices: &[usize]) {
+        let _ = self.take_from_trash(indices);
     }
 
     /// Sincroniza las pestañas de los paneles con la pestaña activa y la

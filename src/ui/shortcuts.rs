@@ -3,6 +3,7 @@ use crate::settings::Alignment;
 use eframe::egui::{Context, Key, Modifiers};
 
 pub fn handle(ctx: &Context, a: &mut Actions) {
+    let editing_text = ctx.wants_keyboard_input();
     ctx.input_mut(|i| {
         let ctrl = Modifiers::COMMAND;
         let shift = Modifiers::COMMAND | Modifiers::SHIFT;
@@ -23,6 +24,13 @@ pub fn handle(ctx: &Context, a: &mut Actions) {
         a.save |= hit(ctrl, Key::S);
         a.export |= hit(ctrl, Key::M);
         a.toggle_focus |= hit(Modifiers::NONE, Key::F11);
+
+        // Ctrl+Z / Ctrl+Y solo cuando no hay un campo de texto con foco: en ese
+        // caso el historial lo maneja el propio TextEdit (texto escrito).
+        if !editing_text {
+            a.redo |= hit(shift, Key::Z) || hit(ctrl, Key::Y);
+            a.undo |= hit(ctrl, Key::Z);
+        }
 
         for (key, align) in [
             (Key::L, Alignment::Left),

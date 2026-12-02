@@ -1,5 +1,6 @@
 use crate::settings::{
-    ChapterItem, OpenTab, PageFormat, ResourceItem, WorkbenchEntry, WorkbenchSection,
+    legacy_categories, ChapterItem, OpenTab, PageFormat, ResourceItem, StickyNote, TrashedItem,
+    WorkbenchEntry, WorkbenchSection,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -21,7 +22,36 @@ pub struct NovelProjectData {
     pub characters: Vec<WorkbenchEntry>,
     pub worldbuilding: Vec<WorkbenchEntry>,
     #[serde(default)]
+    pub drafts: Vec<WorkbenchEntry>,
+    #[serde(default)]
+    pub outline: Vec<WorkbenchEntry>,
+    #[serde(default)]
+    pub notes: Vec<WorkbenchEntry>,
+    /// Categorías visibles del workbench, en orden.
+    #[serde(default = "legacy_categories")]
+    pub categories: Vec<WorkbenchSection>,
+    #[serde(default)]
+    pub sticky_notes: Vec<StickyNote>,
+    #[serde(default)]
     pub resources: Vec<ResourceItem>,
+    /// Metadatos de publicación (autor, sinopsis y portada).
+    #[serde(default)]
+    pub book_author: String,
+    #[serde(default)]
+    pub book_synopsis: String,
+    #[serde(default)]
+    pub book_tagline: String,
+    #[serde(default)]
+    pub book_publisher: String,
+    #[serde(default)]
+    pub book_year: String,
+    #[serde(default)]
+    pub book_cover: Option<String>,
+    #[serde(default)]
+    pub book_back_cover: Option<String>,
+    /// Papelera. `default` mantiene compatibles los `.novel` antiguos.
+    #[serde(default)]
+    pub trash: Vec<TrashedItem>,
     pub open_tabs: Vec<OpenTab>,
     pub active_section: Option<WorkbenchSection>,
     pub active_index: Option<usize>,

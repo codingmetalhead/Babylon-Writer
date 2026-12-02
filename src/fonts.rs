@@ -84,6 +84,18 @@ pub fn setup_fonts(ctx: &egui::Context) -> Vec<String> {
         }
     }
 
+    // Iconos vectoriales Remix Icon como último recurso de la familia. El texto
+    // normal conserva prioridad; los glifos de icono caen aquí.
+    fonts.font_data.insert(
+        "remix_icons".to_owned(),
+        Arc::new(FontData::from_owned(egui_remixicon::FONT.to_vec())),
+    );
+    for family in [FontFamily::Proportional, FontFamily::Monospace] {
+        if let Some(chain) = fonts.families.get_mut(&family) {
+            chain.push("remix_icons".to_owned());
+        }
+    }
+
     ctx.set_fonts(fonts);
     names
 }
