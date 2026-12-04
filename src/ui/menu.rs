@@ -172,6 +172,15 @@ pub fn show(ctx: &Context, _doc: &Document, view: &mut ViewSettings, a: &mut Act
                         ui.checkbox(&mut view.drop_cap, tr.menu_drop_cap);
                         a.toggle_focus |= item(ui, tr.menu_focus_mode, "F11");
                         ui.separator();
+                        let pages_label = match lang {
+                            Language::Spanish => "Todas las páginas",
+                            Language::English => "All pages",
+                            Language::Portuguese => "Todas as páginas",
+                        };
+                        if item(ui, pages_label, "Ctrl+Shift+P") {
+                            view.view_mode = ViewMode::Pages;
+                            ui.close_menu();
+                        }
                         if ui
                             .selectable_label(
                                 view.view_mode == ViewMode::Preview,

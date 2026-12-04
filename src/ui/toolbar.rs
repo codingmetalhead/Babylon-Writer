@@ -86,7 +86,9 @@ fn view_button(ui: &mut egui::Ui, view: &mut ViewSettings, mode: ViewMode, tip: 
     match mode {
         ViewMode::Workspace => draw_workspace_icon(ui.painter(), rect.center(), icon_color),
         ViewMode::Board => draw_board_icon(ui.painter(), rect.center(), icon_color),
-        ViewMode::Preview => draw_publication_icon(ui.painter(), rect.center(), icon_color),
+        ViewMode::Preview | ViewMode::Pages => {
+            draw_publication_icon(ui.painter(), rect.center(), icon_color)
+        }
     }
 
     if hovered {

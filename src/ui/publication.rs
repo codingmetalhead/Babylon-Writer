@@ -4,7 +4,7 @@
 use crate::{
     document::{Document, PAGE_BREAK},
     i18n::Language,
-    settings::{ViewMode, ViewSettings},
+    settings::ViewSettings,
     theme::color,
 };
 use eframe::egui::{
@@ -428,28 +428,9 @@ pub fn show(ctx: &Context, doc: &mut Document, view: &mut ViewSettings) {
                 }
             });
 
-            ui.add_space(16.0);
+            ui.add_space(12.0);
             ui.separator();
-            ui.add_space(8.0);
-            if ui
-                .add(
-                    egui::Button::new(
-                        RichText::new(t(
-                            lang,
-                            "← Volver al editor",
-                            "← Back to editor",
-                            "← Voltar ao editor",
-                        ))
-                        .size(12.0),
-                    )
-                    .fill(color(theme.card))
-                    .min_size(Vec2::new(ui.available_width(), 30.0)),
-                )
-                .clicked()
-            {
-                view.view_mode = ViewMode::Workspace;
-            }
-            ui.add_space(4.0);
+            ui.add_space(6.0);
             ui.label(
                 RichText::new(t(
                     lang,
@@ -496,26 +477,25 @@ pub fn show(ctx: &Context, doc: &mut Document, view: &mut ViewSettings) {
                     .color(color(theme.muted)),
                 );
                 ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
-                    if ui
-                        .add(
-                            egui::Button::new(
-                                RichText::new(t(lang, "Cerrar", "Close", "Fechar")).size(11.5),
-                            )
-                            .fill(color(theme.card)),
-                        )
-                        .clicked()
-                    {
-                        view.view_mode = ViewMode::Workspace;
-                    }
+                    ui.label(
+                        RichText::new(t(
+                            lang,
+                            "Esc para volver",
+                            "Esc to go back",
+                            "Esc para voltar",
+                        ))
+                        .size(10.0)
+                        .color(color(theme.muted)),
+                    );
                 });
             });
             ui.add_space(6.0);
 
-            // Tamaño de la hoja según el espacio disponible (deja lugar a las flechas).
+            // La hoja ocupa todo el alto disponible; solo la limita el ancho.
             let avail = ui.available_size();
-            let max_h = (avail.y - 14.0).max(220.0);
-            let max_w = (avail.x - 120.0).max(180.0);
-            let card_h = max_h.min(max_w / 0.70).clamp(220.0, 820.0);
+            let max_h = (avail.y - 8.0).max(240.0);
+            let max_w = (avail.x - 104.0).max(200.0);
+            let card_h = max_h.min(max_w / 0.70);
             let card_w = card_h * 0.70;
 
             let slot = egui::Rect::from_min_size(

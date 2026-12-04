@@ -775,10 +775,56 @@ impl Document {
         #[cfg(not(target_arch = "wasm32"))]
         {
             match self.path.clone() {
+                // Guardar: escribe directo en el archivo abierto, sin diálogos.
                 Some(p) => self.write_novel_to(ensure_novel_extension(p), data),
-                None => self.save_novel_as(data),
+                // Primera vez: se elige una ruta por defecto y se guarda en
+                // silencio. "Guardar como" es el único que abre el diálogo.
+                None => {
+                    let target = self.default_save_path();
+                    self.write_novel_to(target, data);
+                    if self.path.is_none() {
+                        // Si no se pudo escribir, se ofrece elegir otra ruta.
+                        self.save_novel_as(data);
+                    }
+                }
             }
         }
+    }
+
+    /// Guardado silencioso para autosave y cierre: nunca abre diálogos.
+    /// Devuelve `true` si el proyecto quedó escrito en disco.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn autosave_project(&mut self, data: &mut NovelProjectData) -> bool {
+        let target = self
+            .path
+            .clone()
+            .map(ensure_novel_extension)
+            .unwrap_or_else(|| self.default_save_path());
+        self.write_novel_to(target, data);
+        self.path.is_some()
+    }
+
+    /// Ruta automática para el primer guardado: Documentos/Babylon/<título>.novel.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn default_save_path(&self) -> PathBuf {
+        let base = env::var_os("USERPROFILE")
+            .or_else(|| env::var_os("HOME"))
+            .map(PathBuf::from)
+            .unwrap_or_else(|| env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+        let dir = base.join("Documents").join("Babylon");
+        let _ = fs::create_dir_all(&dir);
+        let raw = self.title();
+        let safe: String = raw
+            .chars()
+            .map(|c| match c {
+                '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|' => '_',
+                c if c.is_control() => '_',
+                c => c,
+            })
+            .collect();
+        let name = safe.trim().trim_matches('.').trim();
+        let name = if name.is_empty() { "Sin titulo" } else { name };
+        ensure_novel_extension(dir.join(format!("{name}.novel")))
     }
 
     pub fn save_novel_as(&mut self, data: &mut NovelProjectData) {

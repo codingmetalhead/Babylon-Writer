@@ -7,7 +7,11 @@ mod stats;
 mod text;
 mod widgets;
 
-use crate::{document::Document, settings::ViewSettings, theme::color};
+use crate::{
+    document::Document,
+    settings::{ViewMode, ViewSettings},
+    theme::color,
+};
 use eframe::egui::{self, Context, Frame, Sense, ViewportBuilder, ViewportId};
 use header::header_section;
 use illustration::image_section;
@@ -195,6 +199,73 @@ fn content(ui: &mut egui::Ui, doc: &mut Document, view: &mut ViewSettings, pages
     let lang = view.language;
     let tr = lang.tr();
     egui::ScrollArea::vertical().show(ui, |ui| {
+        // Accesos directos a la rejilla de páginas y a la previsualización,
+        // sin pasar por el menú Ver.
+        let theme = view.theme;
+        let pages_label = match lang {
+            crate::i18n::Language::Spanish => "⊞  Páginas",
+            crate::i18n::Language::English => "⊞  Pages",
+            crate::i18n::Language::Portuguese => "⊞  Páginas",
+        };
+        let preview_label = match lang {
+            crate::i18n::Language::Spanish => "▣  Previsualizar",
+            crate::i18n::Language::English => "▣  Preview",
+            crate::i18n::Language::Portuguese => "▣  Prévia",
+        };
+        let button = |label: &str| {
+            egui::Button::new(egui::RichText::new(label).size(11.0).color(color(theme.text)))
+                .fill(color(theme.card))
+                .stroke(egui::Stroke::new(1.0_f32, color(theme.border)))
+        };
+        // Dos columnas exactas: evita que el contenido sea más ancho que el
+        // panel y lo haga crecer frame a frame.
+        let mut go_pages = false;
+        let mut go_preview = false;
+        ui.columns(2, |cols| {
+            let pages_resp = cols[0]
+                .add_sized(
+                    [cols[0].available_width(), 26.0],
+                    button(pages_label),
+                )
+                .on_hover_text(match lang {
+                    crate::i18n::Language::Spanish => {
+                        "Todas las hojas en orden (Ctrl+Shift+P)"
+                    }
+                    crate::i18n::Language::English => {
+                        "All pages in order (Ctrl+Shift+P)"
+                    }
+                    crate::i18n::Language::Portuguese => {
+                        "Todas as páginas em ordem (Ctrl+Shift+P)"
+                    }
+                });
+            if pages_resp.hovered() {
+                cols[0].ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            }
+            go_pages = pages_resp.clicked();
+
+            let preview_resp = cols[1]
+                .add_sized(
+                    [cols[1].available_width(), 26.0],
+                    button(preview_label),
+                )
+                .on_hover_text(match lang {
+                    crate::i18n::Language::Spanish => "Previsualizar la publicación",
+                    crate::i18n::Language::English => "Preview the publication",
+                    crate::i18n::Language::Portuguese => "Pré-visualizar a publicação",
+                });
+            if preview_resp.hovered() {
+                cols[1].ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            }
+            go_preview = preview_resp.clicked();
+        });
+        if go_pages {
+            view.view_mode = ViewMode::Pages;
+        }
+        if go_preview {
+            view.view_mode = ViewMode::Preview;
+        }
+        ui.add_space(8.0);
+
         let f = &mut doc.format;
         let mut changed = false;
         ui.collapsing(tr.panel_page, |ui| changed |= page_section(ui, f, lang));

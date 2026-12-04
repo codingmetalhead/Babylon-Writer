@@ -49,12 +49,14 @@ pub enum ViewMode {
     Board,
     /// Vista previa de publicación: portada, índice, capítulos y contraportada.
     Preview,
+    /// Rejilla con todas las páginas del documento en orden de lectura.
+    Pages,
 }
 
 impl ViewMode {
     /// Modos que solo muestran el libro y no permiten editar la hoja.
     pub fn is_reader(self) -> bool {
-        matches!(self, Self::Preview)
+        matches!(self, Self::Preview | Self::Pages)
     }
 }
 
@@ -247,25 +249,75 @@ pub struct OpenTab {
     pub index: usize,
 }
 
+/// Tipo de un ítem de la categoría Historia. Solo los capítulos se numeran.
+/// Los proyectos antiguos no guardan el tipo: `#[serde(default)]` los carga como `Chapter`.
+#[derive(Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum ChapterKind {
+    Prologue,
+    #[default]
+    Chapter,
+    Epilogue,
+}
+
+impl ChapterKind {
+    pub const ALL: [ChapterKind; 3] = [Self::Prologue, Self::Chapter, Self::Epilogue];
+
+    pub fn label(self, lang: Language) -> &'static str {
+        match (self, lang) {
+            (Self::Chapter, l) => l.chapter_label(),
+            (Self::Prologue, Language::Spanish) => "Prólogo",
+            (Self::Prologue, Language::English) => "Prologue",
+            (Self::Prologue, Language::Portuguese) => "Prólogo",
+            (Self::Epilogue, Language::Spanish) => "Epílogo",
+            (Self::Epilogue, Language::English) => "Epilogue",
+            (Self::Epilogue, Language::Portuguese) => "Epílogo",
+        }
+    }
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 pub struct ChapterItem {
+    /// Número de capítulo (solo significativo si `kind == Chapter`; 0 en los demás).
     pub index: usize,
     pub title: String,
     pub text: String,
+    #[serde(default)]
+    pub kind: ChapterKind,
+    /// Formato propio del archivo. `None` hereda el formato del proyecto.
+    #[serde(default)]
+    pub format: Option<PageFormat>,
 }
 
 impl ChapterItem {
+    #[allow(dead_code)]
     pub fn new(index: usize, title: String, text: String) -> Self {
-        Self { index, title, text }
+        Self {
+            index,
+            title,
+            text,
+            kind: ChapterKind::Chapter,
+            format: None,
+        }
+    }
+
+    pub fn new_with_kind(index: usize, kind: ChapterKind, title: String, text: String) -> Self {
+        Self {
+            index,
+            title,
+            text,
+            kind,
+            format: None,
+        }
     }
 
     pub fn display_name(&self, lang: Language) -> String {
         let clean = self.title.trim();
-        let label = lang.chapter_label();
-        if clean.is_empty() {
-            format!("{label} {}", self.index)
-        } else {
-            format!("{label} {} : {clean}", self.index)
+        let label = self.kind.label(lang);
+        match (self.kind, clean.is_empty()) {
+            (ChapterKind::Chapter, true) => format!("{label} {}", self.index),
+            (ChapterKind::Chapter, false) => format!("{label} {} : {clean}", self.index),
+            (_, true) => label.to_owned(),
+            (_, false) => format!("{label} : {clean}"),
         }
     }
 
@@ -288,6 +340,9 @@ pub struct WorkbenchEntry {
     pub label_prefix: String,
     pub title: String,
     pub text: String,
+    /// Formato propio del archivo. `None` hereda el formato del proyecto.
+    #[serde(default)]
+    pub format: Option<PageFormat>,
 }
 
 impl WorkbenchEntry {
@@ -297,6 +352,7 @@ impl WorkbenchEntry {
             label_prefix: label_prefix.to_owned(),
             title,
             text,
+            format: None,
         }
     }
 
@@ -732,7 +788,7 @@ pub struct ImageAnchor {
 }
 
 /// Formato del documento. Se guarda dentro del proyecto `.novel` (y en `<archivo>.formato.json` al abrir legacy).
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PageFormat {
     /// Imagen destacada: nombre de archivo de un recurso de tipo imagen.
@@ -853,7 +909,7 @@ impl PageFormat {
             .clamp(10.0, 120.0);
         self.title_font_size = self.title_font_size.clamp(min_title, 120.0);
 
-        self.line_spacing = self.line_spacing.clamp(1.0, 3.0);
+        self.line_spacing = self.line_spacing.clamp(0.9, 4.0);
         self.paragraph_indent = self.paragraph_indent.clamp(0.0, 25.0);
         self.image_scale = self.image_scale.clamp(15.0, 70.0);
     }
@@ -1241,9 +1297,17 @@ impl ViewSettings {
         }
     }
 
-    fn renumber_all(&mut self) {
-        for (i, c) in self.chapters.iter_mut().enumerate() {
-            c.index = i + 1;
+    /// Renumera los ítems. En Historia solo se numeran los capítulos (1, 2, 3…);
+    /// prólogos y epílogos quedan con índice 0.
+    pub fn renumber_all(&mut self) {
+        let mut chapter_no = 0;
+        for c in self.chapters.iter_mut() {
+            if c.kind == ChapterKind::Chapter {
+                chapter_no += 1;
+                c.index = chapter_no;
+            } else {
+                c.index = 0;
+            }
         }
         for (i, e) in self.characters.iter_mut().enumerate() {
             e.index = i + 1;
@@ -1330,8 +1394,8 @@ impl ViewSettings {
     pub fn restore_from_trash(&mut self, indices: &[usize]) {
         for item in self.take_from_trash(indices) {
             match item {
-                TrashedItem::Chapter(mut c) => {
-                    c.index = self.chapters.len() + 1;
+                TrashedItem::Chapter(c) => {
+                    // El número lo reasigna `renumber_all` al final.
                     self.chapters.push(c);
                 }
                 TrashedItem::Character(mut e) => {
@@ -1359,6 +1423,7 @@ impl ViewSettings {
                 }
             }
         }
+        self.renumber_all();
         self.workspace_empty = false;
     }
 

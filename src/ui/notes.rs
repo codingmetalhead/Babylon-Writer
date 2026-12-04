@@ -1,6 +1,10 @@
 //! Notas adhesivas ancladas a la hoja: papelitos fuera del papel, unidos con
 //! un hilo a la posición del texto original, y su panel de listado.
 
+use super::editor::{
+    configure_undoer, is_undo_redo_frame, push_undo_point, structural_edit, typed_word_boundary,
+};
+use super::{close_on_click_outside, reset_click_outside_guard};
 use crate::{
     settings::{StickyNote, ViewSettings},
     theme::color,
@@ -534,7 +538,7 @@ pub fn show_panel(ctx: &egui::Context, view: &mut ViewSettings) {
     let theme = view.theme;
     let tr = view.language.tr();
     let mut open = true;
-    egui::Window::new(tr.notes_title)
+    let shown = egui::Window::new(tr.notes_title)
         .id(egui::Id::new("sticky_notes_panel"))
         .open(&mut open)
         .default_width(300.0)
@@ -682,7 +686,13 @@ pub fn show_panel(ctx: &egui::Context, view: &mut ViewSettings) {
                                         .text_color(INK)
                                         .hint_text(tr.notes_placeholder),
                                 );
+                                configure_undoer(ui.ctx(), resp.id);
                                 if resp.changed() {
+                                    if !is_undo_redo_frame(ui)
+                                        && (typed_word_boundary(ui) || structural_edit(ui))
+                                    {
+                                        push_undo_point(ui.ctx(), resp.id, &text);
+                                    }
                                     view.sticky_notes[i].text = text;
                                 }
                                 if resp.clicked() {
@@ -706,7 +716,16 @@ pub fn show_panel(ctx: &egui::Context, view: &mut ViewSettings) {
                 view.notes_placing = !view.notes_placing;
             }
         });
+    let win_id = egui::Id::new("sticky_notes_panel");
+    if !view.notes_placing {
+        if let Some(resp) = &shown {
+            if close_on_click_outside(ctx, win_id, &resp.response) {
+                open = false;
+            }
+        }
+    }
     if !open {
+        reset_click_outside_guard(ctx, win_id);
         view.show_notes = false;
     }
 }

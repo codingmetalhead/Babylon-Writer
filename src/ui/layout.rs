@@ -2,7 +2,7 @@
 //! egui solo alinea un bloque entero, así que aquí se mueven las filas a mano.
 //!
 //! Cada párrafo se maqueta por separado para poder darle un ancho distinto
-//! cuando una imagen flota a su lado; después las filas se unen en una sola
+//! cuando una imagen o letra capital flota a su lado; después las filas se unen en una sola
 //! `Galley`, que es lo que consume el `TextEdit`.
 
 use crate::{
@@ -28,6 +28,26 @@ pub struct ResourcePlacement {
     pub align: Alignment,
     pub file_name: String,
     pub alt: String,
+}
+
+/// Especificación de letra capital en la primera página.
+#[derive(Clone)]
+pub struct DropCapSpec {
+    /// Ancho del bloque de la letra capital.
+    pub w: f32,
+    /// Alto del bloque de la letra capital (cuántas líneas rodea).
+    pub h: f32,
+    /// Separación horizontal entre la letra capital y el texto.
+    pub gap: f32,
+    /// Rango de bytes del carácter inicial que ya se dibuja como capital.
+    pub char_byte_range: Option<Range<usize>>,
+}
+
+impl DropCapSpec {
+    fn widths(&self, m: Metrics) -> (f32, f32) {
+        let offset = (self.w + self.gap).min(m.text_w - 1.0);
+        ((m.text_w - offset).max(1.0), offset)
+    }
 }
 
 /// Imagen flotante anclada al inicio de un párrafo. Los párrafos que tocan su
@@ -234,7 +254,6 @@ fn slice_job(job: &LayoutJob, start: usize, end: usize) -> LayoutJob {
         })
         .collect();
     if start > 0 {
-        // La sangría solo corresponde al comienzo real del párrafo.
         if let Some(first) = out.sections.first_mut() {
             first.leading_space = 0.0;
         }
@@ -266,9 +285,8 @@ fn align_row(row: &mut Row, width: f32, x_off: f32, align: Alignment, last: bool
     shift_row(row, dx, 0.0);
 }
 
-/// Maqueta un párrafo que rodea una imagen. Lo divide en tramos verticales:
-/// ancho completo arriba, angosto al lado de la imagen y completo otra vez
-/// debajo, para que el texto no quede recortado después de pasarla.
+/// Maqueta un párrafo que rodea una banda vertical `[band_top, band_bottom)`
+/// con columna angosta (`narrow_w`, `x_off`) y luego vuelve a ancho completo.
 fn sliced_paragraph(
     ui: &Ui,
     p: &Paragraph,
@@ -284,7 +302,6 @@ fn sliced_paragraph(
     let mut start_chars = 0usize;
     let mut base_y = 0.0f32;
 
-    // Arriba de la imagen: ancho completo.
     if band_top > 0.5 {
         let mut g = lay_out(p, m.text_w, ui);
         let g = Arc::make_mut(&mut g);
@@ -309,7 +326,6 @@ fn sliced_paragraph(
         }
     }
 
-    // Al lado de la imagen: columna angosta.
     if start_chars < total && base_y < band_bottom - 0.5 {
         let b0 = char_to_byte(text, start_chars);
         let mut job = slice_job(&p.job, b0, text.len());
@@ -322,6 +338,9 @@ fn sliced_paragraph(
                 break;
             }
             n += 1;
+        }
+        if n == 0 && !g.rows.is_empty() {
+            n = 1;
         }
         let mid_h = g.rows[..n].last().map_or(0.0, |r| r.rect.bottom());
         let mut consumed = 0usize;
@@ -339,7 +358,6 @@ fn sliced_paragraph(
         }
     }
 
-    // Debajo de la imagen: ancho completo otra vez.
     if start_chars < total {
         let b0 = char_to_byte(text, start_chars);
         let mut job = slice_job(&p.job, b0, text.len());
@@ -371,6 +389,7 @@ pub fn layout(
     res_dir: Option<&Path>,
     start_page: usize,
     illustration: Option<IllustrationSpec>,
+    drop_cap: Option<DropCapSpec>,
 ) -> (
     Arc<Galley>,
     usize,
@@ -411,10 +430,14 @@ pub fn layout(
         t
     };
 
-    // Un LayoutJob por párrafo: así una imagen flotante puede angostar solo los
-    // párrafos que la rodean.
     let mut paragraphs: Vec<Paragraph> = Vec::new();
-    for line in text.split_inclusive('\n') {
+    let mut byte_cursor = 0usize;
+    let mut cap_hidden = false;
+
+    for (pi_line, line) in text.split_inclusive('\n').enumerate() {
+        let line_start_byte = byte_cursor;
+        byte_cursor += line.len();
+
         let body = line.trim_end_matches('\n');
         let (marker, rest) = split_marker(body);
         let page_break = body.trim() == PAGE_BREAK;
@@ -422,8 +445,17 @@ pub fn layout(
             parse_resource_line(body).map(|(alt, file)| (alt.to_owned(), file.to_owned()));
         let is_special = page_break || resource.is_some();
         let align = marker.unwrap_or(f.alignment);
+
+        let has_dc_here = !cap_hidden
+            && pi_line == 0
+            && drop_cap
+                .as_ref()
+                .and_then(|dc| dc.char_byte_range.as_ref())
+                .is_some_and(|r| r.start >= line_start_byte && r.end <= line_start_byte + line.len());
+
         let indent = f.auto_indent
             && !is_special
+            && !has_dc_here
             && matches!(align, Alignment::Left | Alignment::Justify)
             && !rest.is_empty()
             && !rest.starts_with(char::is_whitespace);
@@ -443,7 +475,7 @@ pub fn layout(
         };
         job.wrap.max_width = m.text_w;
 
-        let mut push = |range: Range<usize>, format: TextFormat| {
+        let mut push_sec = |range: Range<usize>, format: TextFormat| {
             if range.is_empty() {
                 return;
             }
@@ -455,20 +487,47 @@ pub fn layout(
         };
 
         if is_special {
-            push(0..rest_end, hidden_line.clone());
+            push_sec(0..rest_end, hidden_line.clone());
         } else {
-            push(0..rest_start, faded.clone());
+            push_sec(0..rest_start, faded.clone());
+            let dc_local_range = if !cap_hidden {
+                drop_cap
+                    .as_ref()
+                    .and_then(|dc| dc.char_byte_range.as_ref())
+                    .and_then(|r| {
+                        if r.start >= line_start_byte + rest_start
+                            && r.end <= line_start_byte + rest_end
+                        {
+                            Some((r.start - line_start_byte)..(r.end - line_start_byte))
+                        } else {
+                            None
+                        }
+                    })
+            } else {
+                None
+            };
+
             for sp in inline_spans(rest) {
                 let r = rest_start + sp.range.start..rest_start + sp.range.end;
-                let format = if sp.marker {
-                    faded.clone()
+                if sp.marker {
+                    push_sec(r, faded.clone());
+                } else if let Some(ref dc_r) = dc_local_range {
+                    if r.start <= dc_r.start && dc_r.end <= r.end {
+                        cap_hidden = true;
+                        let mut ghost = styled(sp.flags);
+                        ghost.color = Color32::TRANSPARENT;
+                        push_sec(r.start..dc_r.start, styled(sp.flags));
+                        push_sec(dc_r.clone(), ghost);
+                        push_sec(dc_r.end..r.end, styled(sp.flags));
+                    } else {
+                        push_sec(r, styled(sp.flags));
+                    }
                 } else {
-                    styled(sp.flags)
-                };
-                push(r, format);
+                    push_sec(r, styled(sp.flags));
+                }
             }
         }
-        push(
+        push_sec(
             rest_end..end,
             if is_special {
                 hidden_line.clone()
@@ -504,9 +563,6 @@ pub fn layout(
     let stride = m.page_h + PAGE_GAP;
     let mut page = start_page;
     let mut used = 0.0f32;
-    // Posición "nominal": dónde quedaría cada párrafo si el texto no se
-    // angostara. Sirve para decidir el corte de la imagen sin que el aumento
-    // de altura de los párrafos angostos arrastre el recorte hacia abajo.
     let mut nominal_page = start_page;
     let mut nominal_used = 0.0f32;
     let mut row_page: Vec<usize> = Vec::new();
@@ -514,12 +570,9 @@ pub fn layout(
     let mut placements = Vec::new();
     let mut rows: Vec<Row> = Vec::new();
 
-    // Imagen flotante: página, borde superior dentro de la página y alto.
     let mut img: Option<(usize, f32, f32)> = None;
 
     for (pi, p) in paragraphs.iter().enumerate() {
-        // Párrafo donde se ancla la imagen. Si no entra en lo que queda de
-        // hoja, la imagen empieza en la siguiente.
         let is_anchor =
             matches!(illustration, Some(spec) if pi == spec.paragraph && img.is_none());
         if is_anchor {
@@ -534,11 +587,8 @@ pub fn layout(
         let mut avail_w = m.text_w;
         let mut x_offset = 0.0f32;
 
-        // Ancho de la columna angosta y su desplazamiento horizontal.
         let narrow = illustration.map(|spec| spec.widths(m));
 
-        // Para el párrafo ancla, la altura de la imagen depende de la fila
-        // visual elegida; se calcula con el ancho que tendrá el texto al lado.
         if is_anchor {
             if let (Some(spec), Some((nw, _))) = (illustration, narrow) {
                 let g = lay_out(p, nw, ui);
@@ -549,9 +599,6 @@ pub fn layout(
             }
         }
 
-        // Se angosta mientras el párrafo nominal empiece dentro de la franja
-        // de la imagen. Al usar la posición nominal, los párrafos posteriores
-        // que ya quedan debajo vuelven al ancho completo.
         let overlaps = if is_anchor {
             true
         } else {
@@ -563,16 +610,23 @@ pub fn layout(
             }
         };
 
-        let mut galley = lay_out(p, m.text_w, ui);
+        let galley = lay_out(p, m.text_w, ui);
         let mut row_count = trimmed_rows(&galley, pi, paragraphs.len());
         let full_galley = galley.clone();
         let full_rows = row_count;
 
-        // Filas del párrafo. Si rodea la imagen se parte en tramos: arriba
-        // ancho completo, al lado angosto y debajo completo otra vez.
         let mut pre_aligned = false;
         let mut work: Vec<Row>;
-        if overlaps && !p.page_break && p.resource.is_none() {
+
+        let dc_active = drop_cap
+            .as_ref()
+            .filter(|_| page == 0 && pi == 0 && !p.page_break && p.resource.is_none());
+
+        if let Some(dc) = dc_active {
+            let (dc_nw, dc_xo) = dc.widths(m);
+            pre_aligned = true;
+            work = sliced_paragraph(ui, p, m, 0.0, dc.h, dc_nw, dc_xo);
+        } else if overlaps && !p.page_break && p.resource.is_none() {
             if let (Some((nw, xo)), Some((ipage, iy, ih))) = (narrow, img) {
                 if ipage == page {
                     let para_top = page as f32 * stride + used;
@@ -633,7 +687,6 @@ pub fn layout(
 
             let dy = page as f32 * stride + used - row.rect.min.y;
             if pre_aligned {
-                // Ya viene alineada y con su ancho de tramo.
                 shift_row(row, 0.0, dy);
             } else {
                 let last_of_paragraph = row.ends_with_newline || ri + 1 == row_count;
@@ -676,7 +729,6 @@ pub fn layout(
 
         rows.extend(work);
 
-        // Avance nominal del párrafo sin imagen.
         if p.page_break {
             nominal_page += 1;
             nominal_used = 0.0;
@@ -719,7 +771,6 @@ pub fn layout(
         }
     }
 
-    // La imagen acompaña el desplazamiento vertical de su página.
     let mut placed_image = None;
     if let (Some(spec), Some((ipage, iy, ih))) = (illustration, img) {
         let dy = if f.valign == VAlign::Top {
@@ -828,7 +879,6 @@ pub fn paint_resource_images(
                 draw_w = max_w;
                 draw_h = draw_w * aspect;
             }
-            // Centrado horizontal en el ancho útil de la hoja y centrado vertical en el bloque.
             let x = text_origin.x + (m.text_w - draw_w) * 0.5;
             let y = slot_top + (slot_h - draw_h) * 0.5;
             let rect = Rect::from_min_size(pos2(x, y), vec2(draw_w, draw_h));
@@ -881,6 +931,7 @@ mod tests {
                     None,
                     0,
                     illustration,
+                    None,
                 );
                 let chars: usize = g
                     .rows
@@ -923,8 +974,6 @@ mod tests {
         );
     }
 
-    /// Al pasar debajo de la imagen, las filas del mismo párrafo deben volver
-    /// al ancho completo en vez de seguir recortadas.
     #[test]
     fn text_after_image_returns_full_width() {
         let ctx = egui::Context::default();
@@ -953,6 +1002,7 @@ mod tests {
                         h: 60.0,
                         gap: 5.0,
                     }),
+                    None,
                 );
                 let mut chars = 0usize;
                 let mut narrow = 0.0_f32;

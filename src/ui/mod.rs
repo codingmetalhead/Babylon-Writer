@@ -52,12 +52,36 @@ pub fn split_rects(layout: SplitLayout, rect: Rect, gap: f32) -> Vec<Rect> {
     }
 }
 
+/// `true` si el usuario hizo clic fuera de la ventana. Ignora el primer frame
+/// (el mismo clic que la abrió) y los pases repetidos del mismo frame.
+pub fn close_on_click_outside(
+    ctx: &egui::Context,
+    id: egui::Id,
+    resp: &egui::Response,
+) -> bool {
+    let key = id.with("outside_click_guard");
+    let now = ctx.input(|i| i.time);
+    let prev = ctx.data(|d| d.get_temp::<f64>(key));
+    ctx.data_mut(|d| d.insert_temp(key, now));
+    if prev.map_or(true, |p| now <= p) {
+        return false;
+    }
+    resp.clicked_elsewhere()
+}
+
+/// Olvida la guarda de una ventana para que, al reabrirla, su primer frame
+/// tampoco se cierre con el clic del menú.
+pub fn reset_click_outside_guard(ctx: &egui::Context, id: egui::Id) {
+    ctx.data_mut(|d| d.remove::<f64>(id.with("outside_click_guard")));
+}
+
 pub mod board;
 pub mod editor;
 pub mod layout;
 pub mod menu;
 pub mod notes;
 pub mod overlays;
+pub mod pages;
 pub mod panel;
 pub mod preferences;
 pub mod publication;
@@ -111,6 +135,8 @@ pub struct Actions {
     pub save_as: bool,
     pub export: bool,
     pub toggle_focus: bool,
+    /// Mostrar/ocultar la rejilla con todas las páginas.
+    pub toggle_pages: bool,
     pub undo: bool,
     pub redo: bool,
     pub zoom_step: i32,

@@ -3,8 +3,8 @@ use crate::{
     fonts,
     novel_format::{NovelProjectData, NOVEL_FORMAT_VERSION},
     settings::{
-        character_sheet_template, worldbuilding_template, ChapterItem, OpenTab, SplitLayout,
-        StartScreen, ViewMode, ViewSettings, WorkbenchEntry, WorkbenchSection,
+        character_sheet_template, worldbuilding_template, ChapterItem, ChapterKind, OpenTab,
+        SplitLayout, StartScreen, ViewMode, ViewSettings, WorkbenchEntry, WorkbenchSection,
     },
     ui::{self, splash::Splash, workspace::open_and_focus_tab, Actions},
     update::{self, ReleaseNotice},
@@ -26,6 +26,8 @@ pub struct NovelEditor {
     pending_update: Option<ReleaseNotice>,
     #[cfg(target_arch = "wasm32")]
     pub(crate) web_open_rx: Option<Receiver<Result<(String, NovelProjectData), String>>>,
+    /// Última vez que se hizo un guardado automático.
+    last_autosave: std::time::Instant,
 }
 
 impl NovelEditor {
@@ -75,6 +77,7 @@ impl NovelEditor {
             pending_update: None,
             #[cfg(target_arch = "wasm32")]
             web_open_rx: None,
+            last_autosave: std::time::Instant::now(),
         }
     }
 
@@ -149,6 +152,36 @@ impl NovelEditor {
         self.view.recent_files.insert(0, path);
         self.view.recent_files.truncate(8);
         save_recent_projects(&self.view.recent_files);
+    }
+
+    /// Guardado automático: cada pocos segundos y también al cerrar la ventana.
+    /// Nunca abre diálogos: escribe en el archivo actual o en la ruta por
+    /// defecto de Documentos/Babylon.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn maybe_autosave(&mut self, closing: bool) {
+        if self.view.start_screen != StartScreen::Editor || self.view.workspace_empty {
+            return;
+        }
+        let due = self.last_autosave.elapsed() >= std::time::Duration::from_secs(5);
+        if !closing && (!self.doc.dirty || !due) {
+            return;
+        }
+        let had_path = self.doc.path.is_some();
+        self.save_active_item();
+        let mut data = self.build_project_data();
+        if self.doc.autosave_project(&mut data) {
+            self.doc.status = if closing {
+                "Guardado al cerrar".into()
+            } else {
+                "Guardado automático".into()
+            };
+            if !had_path {
+                if let Some(path) = self.doc.path.clone() {
+                    self.push_recent(path);
+                }
+            }
+        }
+        self.last_autosave = std::time::Instant::now();
     }
 
     fn build_project_data(&self) -> NovelProjectData {
@@ -247,6 +280,7 @@ impl NovelEditor {
             WorkbenchSection::Story => {
                 if let Some(item) = self.view.chapters.get_mut(idx) {
                     item.text = self.doc.text.clone();
+                    item.format = Some(self.doc.format.clone());
                     if !self.doc.format.header.is_empty() || !item.title.is_empty() {
                         item.title = self.doc.format.header.clone();
                     }
@@ -256,6 +290,7 @@ impl NovelEditor {
             _ => {
                 if let Some(item) = self.view.entry_mut(section, idx) {
                     item.text = self.doc.text.clone();
+                    item.format = Some(self.doc.format.clone());
                     if !self.doc.format.header.is_empty() || !item.title.is_empty() {
                         item.title = self.doc.format.header.clone();
                     }
@@ -318,28 +353,31 @@ impl NovelEditor {
         }
     }
 
-    /// Texto y título guardados en el proyecto para una pestaña.
-    fn item_parts(&self, tab: OpenTab) -> Option<(String, String)> {
+    /// Texto, título y formato guardados en el proyecto para una pestaña.
+    fn item_parts(&self, tab: OpenTab) -> Option<(String, String, Option<crate::settings::PageFormat>)> {
         match tab.section {
-            WorkbenchSection::Story => self
-                .view
-                .chapters
-                .get(tab.index)
-                .map(|i| (i.text.clone(), i.title.clone())),
+            WorkbenchSection::Story => self.view.chapters.get(tab.index).map(|i| {
+                (i.text.clone(), i.title.clone(), i.format.clone())
+            }),
             WorkbenchSection::Characters
             | WorkbenchSection::Worldbuilding
             | WorkbenchSection::Drafts
             | WorkbenchSection::Outline
-            | WorkbenchSection::Notes => self
-                .view
-                .entry_ref(tab.section, tab.index)
-                .map(|i| (i.text.clone(), i.title.clone())),
+            | WorkbenchSection::Notes => self.view.entry_ref(tab.section, tab.index).map(|i| {
+                (i.text.clone(), i.title.clone(), i.format.clone())
+            }),
             WorkbenchSection::Resources => None,
         }
     }
 
-    /// Vuelca al proyecto el texto editado en un panel no enfocado.
-    fn store_item(&mut self, tab: OpenTab, text: String, title: String) {
+    /// Vuelca al proyecto el texto y el formato editados en un panel no enfocado.
+    fn store_item(
+        &mut self,
+        tab: OpenTab,
+        text: String,
+        title: String,
+        format: crate::settings::PageFormat,
+    ) {
         let mut changed = false;
         match tab.section {
             WorkbenchSection::Story => {
@@ -350,6 +388,10 @@ impl NovelEditor {
                     }
                     if item.title != title {
                         item.title = title;
+                        changed = true;
+                    }
+                    if item.format.as_ref() != Some(&format) {
+                        item.format = Some(format);
                         changed = true;
                     }
                 }
@@ -366,6 +408,10 @@ impl NovelEditor {
                     }
                     if item.title != title {
                         item.title = title;
+                        changed = true;
+                    }
+                    if item.format.as_ref() != Some(&format) {
+                        item.format = Some(format);
                         changed = true;
                     }
                 }
@@ -641,10 +687,12 @@ impl NovelEditor {
                             )
                             .inner
                         } else {
-                            let (text, title) = self.item_parts(tab).unwrap_or_default();
+                            let (text, title, item_format) =
+                                self.item_parts(tab).unwrap_or_default();
                             let mut temp = Document::new();
                             temp.text = text;
-                            temp.format = self.doc.format.clone();
+                            // El panel no enfocado usa el formato de su propio archivo.
+                            temp.format = item_format.unwrap_or_else(|| self.doc.format.clone());
                             temp.format.header = title;
                             temp.path = self.doc.path.clone();
                             temp.project_name = self.doc.project_name.clone();
@@ -660,6 +708,7 @@ impl NovelEditor {
                                 tab,
                                 temp.text.clone(),
                                 temp.format.header.clone(),
+                                temp.format.clone(),
                             );
                             pages
                         };
@@ -820,13 +869,30 @@ impl NovelEditor {
         self.pages = focused_pages;
     }
 
+    /// Crea un ítem en Historia. El primero que se crea es un Prólogo; el resto
+    /// son capítulos (el tipo se puede cambiar después con clic derecho).
     fn create_new_chapter(&mut self) {
         self.save_active_item();
 
-        let num = self.view.chapters.len() + 1;
-        self.view
+        let kind = if self.view.chapters.is_empty() {
+            ChapterKind::Prologue
+        } else {
+            ChapterKind::Chapter
+        };
+        let num = self
+            .view
             .chapters
-            .push(ChapterItem::new(num, String::new(), String::new()));
+            .iter()
+            .filter(|c| c.kind == ChapterKind::Chapter)
+            .count()
+            + 1;
+        self.view.chapters.push(ChapterItem::new_with_kind(
+            num,
+            kind,
+            String::new(),
+            String::new(),
+        ));
+        self.view.renumber_all();
         let new_idx = self.view.chapters.len() - 1;
 
         self.view.workspace_empty = false;
@@ -977,6 +1043,16 @@ impl eframe::App for NovelEditor {
             }
         }
 
+        // Autoguardado periódico y al cerrar la ventana (solo escritorio).
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let closing = ctx.input(|i| i.viewport().close_requested());
+            self.maybe_autosave(closing);
+            if self.doc.dirty {
+                ctx.request_repaint_after(std::time::Duration::from_secs(5));
+            }
+        }
+
         self.poll_update();
         let app_title = self.view.language.tr().app_title;
 
@@ -1023,6 +1099,7 @@ impl eframe::App for NovelEditor {
                 }
                 ViewMode::Board => {}
                 ViewMode::Preview => ui::publication::show(ctx, &mut self.doc, &mut self.view),
+                ViewMode::Pages => ui::pages::show(ctx, &mut self.doc, &mut self.view),
             }
         }
 
@@ -1128,6 +1205,13 @@ impl NovelEditor {
         }
         if a.toggle_focus {
             self.view.focus_mode = !self.view.focus_mode;
+        }
+        if a.toggle_pages {
+            self.view.view_mode = if self.view.view_mode == ViewMode::Pages {
+                ViewMode::Workspace
+            } else {
+                ViewMode::Pages
+            };
         }
         if a.undo {
             self.save_active_item();

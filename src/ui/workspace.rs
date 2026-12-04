@@ -1,7 +1,7 @@
 use super::Actions;
 use crate::{
     document::Document,
-    settings::{OpenTab, SelectionCategory, ViewMode, ViewSettings, WorkbenchSection},
+    settings::{OpenTab, SelectionCategory, ViewSettings, WorkbenchSection},
     theme::color,
 };
 use eframe::egui::{self, Frame, Id, Pos2, Sense, Stroke, TextEdit, ViewportBuilder, ViewportId};
@@ -26,6 +26,7 @@ fn save_current_into_view(doc: &Document, view: &mut ViewSettings) {
         WorkbenchSection::Story => {
             if let Some(item) = view.chapters.get_mut(idx) {
                 item.text = doc.text.clone();
+                item.format = Some(doc.format.clone());
                 if !doc.format.header.is_empty() || !item.title.is_empty() {
                     item.title = doc.format.header.clone();
                 }
@@ -35,6 +36,7 @@ fn save_current_into_view(doc: &Document, view: &mut ViewSettings) {
         _ => {
             if let Some(item) = view.entry_mut(section, idx) {
                 item.text = doc.text.clone();
+                item.format = Some(doc.format.clone());
                 if !doc.format.header.is_empty() || !item.title.is_empty() {
                     item.title = doc.format.header.clone();
                 }
@@ -82,6 +84,10 @@ pub fn open_and_focus_tab(
                 view.active_section = Some(section);
                 view.active_index = Some(idx);
                 doc.text = item.text.clone();
+                // Cada archivo conserva su propia configuración de página.
+                if let Some(format) = item.format.clone() {
+                    doc.format = format;
+                }
                 doc.format.header = item.title.clone();
                 view.has_pages = true;
             }
@@ -91,9 +97,13 @@ pub fn open_and_focus_tab(
             if let Some(item) = view.entry_ref(section, idx) {
                 let text = item.text.clone();
                 let title = item.title.clone();
+                let format = item.format.clone();
                 view.active_section = Some(section);
                 view.active_index = Some(idx);
                 doc.text = text;
+                if let Some(format) = format {
+                    doc.format = format;
+                }
                 doc.format.header = title;
                 view.has_pages = true;
             }
@@ -741,50 +751,6 @@ fn content(
             }
         });
     });
-
-    // --- PUBLICACIÓN ---
-    ui.add_space(10.0);
-    let pub_name = match view.language {
-        crate::i18n::Language::Spanish => "Publicación",
-        crate::i18n::Language::English => "Publication",
-        crate::i18n::Language::Portuguese => "Publicação",
-    };
-    let (pub_rect, pub_resp) = ui.allocate_exact_size(
-        egui::vec2(ui.available_width().max(60.0), 22.0),
-        Sense::click(),
-    );
-    if pub_resp.hovered() {
-        ui.painter().rect_filled(pub_rect, 4.0, color(theme.active));
-        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-    }
-    ui.painter().text(
-        egui::pos2(pub_rect.left() + 26.0, pub_rect.center().y),
-        egui::Align2::LEFT_CENTER,
-        format!(
-            "{} {}",
-            egui_remixicon::icons::BOOK_OPEN_LINE,
-            pub_name
-        ),
-        egui::FontId::proportional(12.0),
-        color(theme.text),
-    );
-    ui.painter().text(
-        egui::pos2(pub_rect.right() - 6.0, pub_rect.center().y),
-        egui::Align2::RIGHT_CENTER,
-        ">",
-        egui::FontId::proportional(12.0),
-        muted,
-    );
-    draw_branch_arrow(
-        ui.painter(),
-        spine_x,
-        spine_x + 11.0,
-        pub_rect.center().y,
-        line_stroke,
-    );
-    if pub_resp.clicked() {
-        view.view_mode = ViewMode::Preview;
-    }
 
     // --- 5. TRASH ---
     ui.add_space(10.0);

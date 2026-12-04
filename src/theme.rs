@@ -30,7 +30,7 @@ pub struct Palette {
 
 impl Default for Palette {
     fn default() -> Self {
-        Self::DARK
+        Self::BABYLON
     }
 }
 
@@ -74,7 +74,23 @@ impl Palette {
         muted: [95, 88, 105],
     };
 
-    pub const PRESETS: [(&'static str, Palette); 3] = [
+    /// Crema, oro viejo y lapislázuli pastel: pergamino de fantasía con aire
+    /// babilónico. Es el tema por defecto.
+    pub const BABYLON: Palette = Palette {
+        background: [233, 219, 197],
+        panel: [244, 234, 216],
+        tab_bar: [237, 224, 204],
+        editor: [224, 210, 189],
+        card: [250, 245, 233],
+        active: [224, 207, 179],
+        border: [186, 156, 110],
+        accent: [150, 163, 201],
+        text: [74, 58, 43],
+        muted: [133, 111, 86],
+    };
+
+    pub const PRESETS: [(&'static str, Palette); 4] = [
+        ("Babilonia", Self::BABYLON),
         ("Oscuro", Self::DARK),
         ("Medianoche", Self::MIDNIGHT),
         ("Claro", Self::LIGHT),
@@ -82,17 +98,20 @@ impl Palette {
 
     pub fn preset_name(lang: Language, index: usize) -> &'static str {
         match (lang, index) {
-            (Language::Spanish, 0) => "Oscuro",
-            (Language::Spanish, 1) => "Medianoche",
-            (Language::Spanish, 2) => "Claro",
+            (Language::Spanish, 0) => "Babilonia",
+            (Language::Spanish, 1) => "Oscuro",
+            (Language::Spanish, 2) => "Medianoche",
+            (Language::Spanish, 3) => "Claro",
 
-            (Language::English, 0) => "Dark",
-            (Language::English, 1) => "Midnight",
-            (Language::English, 2) => "Light",
+            (Language::English, 0) => "Babylon",
+            (Language::English, 1) => "Dark",
+            (Language::English, 2) => "Midnight",
+            (Language::English, 3) => "Light",
 
-            (Language::Portuguese, 0) => "Escuro",
-            (Language::Portuguese, 1) => "Meia-noite",
-            (Language::Portuguese, 2) => "Claro",
+            (Language::Portuguese, 0) => "Babilônia",
+            (Language::Portuguese, 1) => "Escuro",
+            (Language::Portuguese, 2) => "Meia-noite",
+            (Language::Portuguese, 3) => "Claro",
 
             (_, _) => Self::PRESETS.get(index).map_or("Tema", |p| p.0),
         }
@@ -109,17 +128,40 @@ impl Palette {
         };
         v.panel_fill = color(self.panel);
         v.window_fill = color(self.card);
+        v.faint_bg_color = color(self.panel);
         v.extreme_bg_color = color(self.background);
         v.window_stroke = Stroke::new(1.0_f32, color(self.border));
+        v.window_corner_radius = egui::CornerRadius::same(12);
+        v.menu_corner_radius = egui::CornerRadius::same(10);
         v.selection.bg_fill = color(self.accent);
         v.selection.stroke.color = color(self.text);
         v.override_text_color = Some(color(self.text));
+
+        // Bordes dorados suaves y esquinas redondeadas: aire de libro antiguo.
+        let radius = egui::CornerRadius::same(7);
+        let thin = Stroke::new(1.0_f32, color(self.border));
+        for w in [
+            &mut v.widgets.inactive,
+            &mut v.widgets.open,
+            &mut v.widgets.noninteractive,
+        ] {
+            w.corner_radius = radius;
+            w.bg_stroke = thin;
+        }
         for w in [&mut v.widgets.inactive, &mut v.widgets.open] {
             w.weak_bg_fill = color(self.active);
             w.bg_fill = color(self.active);
         }
+        for w in [
+            &mut v.widgets.hovered,
+            &mut v.widgets.active,
+        ] {
+            w.corner_radius = radius;
+            w.bg_stroke = Stroke::new(1.0_f32, color(self.border));
+        }
         v.widgets.hovered.weak_bg_fill = color(self.accent);
         v.widgets.hovered.bg_fill = color(self.accent);
+        v.widgets.active.weak_bg_fill = color(self.border);
         ctx.set_theme(theme);
         ctx.set_visuals(v);
     }

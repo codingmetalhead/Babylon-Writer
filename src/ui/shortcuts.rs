@@ -23,6 +23,7 @@ pub fn handle(ctx: &Context, a: &mut Actions) {
         a.open |= hit(ctrl, Key::O);
         a.save |= hit(ctrl, Key::S);
         a.export |= hit(ctrl, Key::M);
+        a.toggle_pages |= hit(shift, Key::P);
         a.toggle_focus |= hit(Modifiers::NONE, Key::F11);
 
         // Ctrl+Z / Ctrl+Y solo cuando no hay un campo de texto con foco: en ese

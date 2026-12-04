@@ -12,7 +12,7 @@ use eframe::egui::{
     text::{CCursor, CCursorRange},
     Color32, Context, Id, Margin, Painter, Rect, Sense, Stroke, StrokeKind, TextEdit, UiBuilder,
 };
-use std::collections::HashMap;
+use std::{collections::HashMap, ops::Range};
 
 /// Holgura alrededor del texto para que el editor no recorte las letras
 /// que sobresalen un poco del margen (cursivas, comillas, espaciado entre letras).
@@ -135,12 +135,26 @@ fn first_letter_char(text: &str) -> Option<char> {
         .find(|c| c.is_alphabetic() || c.is_numeric())
 }
 
+fn first_letter_byte_range(text: &str) -> Option<Range<usize>> {
+    let first_line = text.split('\n').next().unwrap_or("");
+    let (_, rest) = split_marker(first_line);
+    let marker_len = first_line.len() - rest.len();
+    for (idx, ch) in rest.char_indices() {
+        if ch.is_alphabetic() || ch.is_numeric() {
+            let start = marker_len + idx;
+            let end = start + ch.len_utf8();
+            return Some(start..end);
+        }
+    }
+    None
+}
+
 fn editor_id(pane: usize) -> Id {
     Id::new(("editor_principal", pane))
 }
 
 /// ¿El usuario acaba de escribir un separador de palabra o de línea?
-fn typed_word_boundary(ui: &egui::Ui) -> bool {
+pub(crate) fn typed_word_boundary(ui: &egui::Ui) -> bool {
     ui.input(|i| {
         i.events.iter().any(|ev| match ev {
             egui::Event::Key {
@@ -156,10 +170,67 @@ fn typed_word_boundary(ui: &egui::Ui) -> bool {
     })
 }
 
+/// ¿El frame actual borra, corta o pega? Estos cambios no tienen un separador
+/// de palabra que los marque, así que necesitan su propio punto de deshacer
+/// inmediato para que Ctrl+Z no salte varias acciones atrás.
+pub(crate) fn structural_edit(ui: &egui::Ui) -> bool {
+    ui.input(|i| {
+        i.events.iter().any(|ev| match ev {
+            egui::Event::Key {
+                key,
+                pressed: true,
+                ..
+            } => matches!(key, egui::Key::Backspace | egui::Key::Delete),
+            egui::Event::Cut | egui::Event::Paste(_) => true,
+            _ => false,
+        })
+    })
+}
+
+/// ¿El frame actual es un Ctrl+Z / Ctrl+Y? En ese caso el texto cambió por el
+/// propio deshacer y no hay que registrar otro punto encima.
+pub(crate) fn is_undo_redo_frame(ui: &egui::Ui) -> bool {
+    ui.input(|i| {
+        i.events.iter().any(|ev| match ev {
+            egui::Event::Key {
+                key,
+                pressed: true,
+                modifiers,
+                ..
+            } => {
+                matches!(key, egui::Key::Z | egui::Key::Y)
+                    && modifiers.matches_logically(egui::Modifiers::COMMAND)
+            }
+            _ => false,
+        })
+    })
+}
+
+/// Ajusta el historial de un campo de texto: más pasos y una pausa mucho más
+/// corta, para que Ctrl+Z funcione enseguida en lugar de esperar ~1 segundo.
+pub(crate) fn configure_undoer(ctx: &Context, id: Id) {
+    let flag = id.with("custom_undoer");
+    if ctx.data(|d| d.get_temp::<bool>(flag)).unwrap_or(false) {
+        return;
+    }
+    let Some(mut state) = TextEdit::load_state(ctx, id) else {
+        return;
+    };
+    state.set_undoer(egui::util::undoer::Undoer::with_settings(
+        egui::util::undoer::Settings {
+            max_undos: 300,
+            stable_time: 0.12,
+            auto_save_interval: 4.0,
+        },
+    ));
+    state.store(ctx, id);
+    ctx.data_mut(|d| d.insert_temp(flag, true));
+}
+
 /// Crea un punto de deshacer en el estado actual. egui agrupa todo el texto
 /// escrito sin pausas en un único paso; al marcar cada palabra/línea, Ctrl+Z
 /// retrocede de a poco en lugar de borrar la frase completa.
-fn push_undo_point(ctx: &Context, id: Id, text: &str) {
+pub(crate) fn push_undo_point(ctx: &Context, id: Id, text: &str) {
     let Some(mut state) = TextEdit::load_state(ctx, id) else {
         return;
     };
@@ -225,8 +296,6 @@ fn illustration_geometry(
         return IllustrationGeom::none();
     };
     let full_page = format.image_placement.is_full_page();
-    // Sin ancla explícita solo se muestra si un proyecto viejo traía una
-    // posición fija; en ese caso empieza arriba a la derecha.
     let anchor = match anchor {
         Some(a) => Some(a),
         None if !full_page && format.image_placement != ImagePlacement::None => {
@@ -492,8 +561,6 @@ fn handle_resource_line_deletion(ctx: &Context, doc: &mut Document, pane: usize)
         .find('\n')
         .map_or(doc.text.len(), |idx| b + idx);
 
-    // Si el cursor está justo al comienzo de una línea vacía/siguiente tras Backspace,
-    // revisar la línea anterior si es una línea de recurso.
     if backspace && a == b && a == line_start && line_start > 0 {
         let prev_end = line_start - 1;
         let prev_start = doc.text[..prev_end].rfind('\n').map_or(0, |idx| idx + 1);
@@ -777,11 +844,14 @@ fn draw_editable_band(
         )
         .inner;
 
-    if resp.has_focus() && typed_word_boundary(ui) {
-        push_undo_point(ui.ctx(), id, text);
-    }
+    configure_undoer(ui.ctx(), id);
     if resp.changed() {
         *dirty = true;
+        if !is_undo_redo_frame(ui)
+            && (typed_word_boundary(ui) || structural_edit(ui))
+        {
+            push_undo_point(ui.ctx(), id, text);
+        }
     }
 }
 
@@ -880,7 +950,6 @@ pub fn show_in(
     let panel_h = ui.available_height().max(1.0);
     let panel_w = ui.available_width().max(1.0);
 
-    // Espacio lateral para los papelitos cuando hay notas visibles.
     let notes_rail = if view.show_notes_on_page && !view.sticky_notes.is_empty() {
         240.0
     } else {
@@ -927,9 +996,25 @@ pub fn show_in(
             let preview_id = Id::new(("illustration_preview", pane));
             let preview = ctx.data(|d| d.get_temp::<crate::settings::ImageAnchor>(preview_id));
             let anchor = preview.or(doc.format.image_anchor);
-            let illustration =
-                illustration_geometry(&ctx, &format, anchor, m, &res_dir);
+            let illustration = illustration_geometry(&ctx, &format, anchor, m, &res_dir);
             let start_page = usize::from(illustration.full_page);
+
+            let drop_cap_spec = if view.drop_cap {
+                first_letter_byte_range(&doc.text).map(|range| {
+                    let cap_size = (format.font_size * 2.8 * view.zoom).clamp(24.0, 140.0);
+                    let cap_h = cap_size * 1.15;
+                    let cap_w = (cap_size * 0.72).max(16.0);
+                    let gap = 6.0 * view.zoom;
+                    layout::DropCapSpec {
+                        w: cap_w,
+                        h: cap_h,
+                        gap,
+                        char_byte_range: Some(range),
+                    }
+                })
+            } else {
+                None
+            };
 
             let (galley, count, resource_placements, placed_image) = layout::layout(
                 ui,
@@ -942,6 +1027,7 @@ pub fn show_in(
                 Some(&res_dir),
                 start_page,
                 illustration.spec,
+                drop_cap_spec.clone(),
             );
             let _ = &galley;
             pages = count;
@@ -1096,9 +1182,6 @@ pub fn show_in(
                 egui::vec2(m.text_w + 2.0 * pad, total_canvas_h + 2.0 * pad),
             );
 
-            // Ctrl+A: seleccionar todo el documento en el panel que tiene el foco.
-            // Lo hacemos explícito porque el `TextEdit` no siempre lo aplica con
-            // el layout personalizado.
             if ctx.memory(|m| m.has_focus(editor_id(pane)))
                 && ctx.input(|i| i.modifiers.command && i.key_pressed(egui::Key::A))
             {
@@ -1131,14 +1214,13 @@ pub fn show_in(
                     Some(&res_dir),
                     start_page,
                     illustration.spec,
+                    drop_cap_spec.clone(),
                 )
                 .0
             };
             let response = ui
                 .allocate_new_ui(UiBuilder::new().max_rect(text_rect), |ui| {
                     ui.visuals_mut().text_cursor.stroke = Stroke::new(2.0_f32, ink);
-                    // Antes de que el `TextEdit` procese el clic derecho (que
-                    // colapsa la selección), recordamos la que había.
                     let sel_before = selection(&ctx, &doc.text, pane);
                     if sel_before.0 != sel_before.1 {
                         store_last_selection(&ctx, pane, sel_before);
@@ -1172,9 +1254,6 @@ pub fn show_in(
                                 let page = page.min(count.saturating_sub(1));
                                 let page_rel = r.center().y - page as f32 * stride;
                                 let nx = (m.left + r.center().x) / m.page_w.max(1.0);
-                                // `r` está referido al área de texto: hay que sumar
-                                // el margen superior de la hoja para que el pin caiga
-                                // justo sobre el renglón elegido.
                                 let ny = (m.top + page_rel) / m.page_h.max(1.0);
                                 crate::ui::notes::add_comment(
                                     view, page, nx, ny, quote, start, end,
@@ -1188,8 +1267,6 @@ pub fn show_in(
                 })
                 .inner;
 
-            // El clic derecho colapsa la selección del `TextEdit`. Si había una
-            // selección, la restauramos para que el resaltado no desaparezca.
             let sel_after = selection(&ctx, &doc.text, pane);
             if sel_after.0 == sel_after.1 {
                 let secondary = ctx.input(|i| {
@@ -1204,8 +1281,6 @@ pub fn show_in(
                         ctx.request_repaint();
                     }
                 } else if primary {
-                    // Un clic izquierdo sin arrastrar sí coloca el cursor:
-                    // descartamos la selección recordada.
                     clear_last_selection(&ctx, pane);
                 }
             }
@@ -1222,8 +1297,6 @@ pub fn show_in(
                 }
             }
 
-            // Imagen anclada a un párrafo: se coloca donde la dejó el maquetador
-            // y se puede arrastrar a otro párrafo o al otro lado.
             if let (Some(texture), Some(placed)) = (&illustration.texture, placed_image) {
                 let stride = m.page_h + PAGE_GAP;
                 let target = placed.rect.translate(egui::vec2(
@@ -1236,8 +1309,6 @@ pub fn show_in(
                     Sense::click_and_drag(),
                 );
 
-                // Suavizado: mientras se arrastra, el dibujo se acerca al
-                // destino en vez de saltar de un renglón a otro.
                 let smooth_id = Id::new(("illustration_smooth", pane));
                 let previous: Rect =
                     ctx.data(|d| d.get_temp::<Rect>(smooth_id)).unwrap_or(target);
@@ -1307,8 +1378,6 @@ pub fn show_in(
                 let grab_id = Id::new(("illustration_grab", pane));
                 if resp.drag_started() {
                     if let Some(p) = ui.input(|i| i.pointer.interact_pos()) {
-                        // Guardar dónde se agarró la imagen para que el borde
-                        // no salte al puntero al empezar a arrastrar.
                         ctx.data_mut(|d| d.insert_temp(grab_id, p - target.min));
                     }
                     ctx.data_mut(|d| d.insert_temp(rows_id, row_map(&galley)));
@@ -1323,8 +1392,6 @@ pub fn show_in(
                             .data(|d| d.get_temp::<egui::Vec2>(grab_id))
                             .unwrap_or_default();
                         if let Some(p) = ui.input(|i| i.pointer.interact_pos()) {
-                            // Posición que tendría la esquina superior izquierda
-                            // si la imagen siguiera al mouse sin reajustarse.
                             let desired = p - offset;
                             let local_y = desired.y - text_origin.y;
                             let (paragraph, line) = anchor_from_rows(&rows, local_y);
@@ -1361,7 +1428,6 @@ pub fn show_in(
                 }
             }
 
-            // Subrayado del texto comentado: clic para resaltar su nota.
             if view.show_notes_on_page {
                 let section = view.active_section;
                 let index = view.active_index;
@@ -1430,7 +1496,6 @@ pub fn show_in(
                 }
             }
 
-            // Notas adhesivas del ítem activo (se pueden ocultar desde Ver).
             if view.show_notes_on_page {
                 crate::ui::notes::paint_page_notes(
                     ui,
@@ -1446,7 +1511,6 @@ pub fn show_in(
                 ctx.data_mut(|d| d.insert_temp(Id::new("sticky_note_hover"), false));
             }
 
-            // Modo colocación: el próximo clic pega una nota en ese punto.
             if view.notes_placing {
                 let resp = ui.interact(area, Id::new(("notes_place", pane)), Sense::click());
                 if resp.hovered() {
@@ -1480,11 +1544,16 @@ pub fn show_in(
                 );
             }
 
+            configure_undoer(&ctx, editor_id(pane));
             if response.changed() {
                 doc.dirty = true;
-            }
-            if response.has_focus() && typed_word_boundary(ui) {
-                push_editor_undo_point(&ctx, &doc.text, pane);
+                // Punto inmediato al terminar una palabra o al borrar/pegar:
+                // Ctrl+Z responde sin esperas y no fusiona dos acciones.
+                if !is_undo_redo_frame(ui)
+                    && (typed_word_boundary(ui) || structural_edit(ui))
+                {
+                    push_editor_undo_point(&ctx, &doc.text, pane);
+                }
             }
             if background.clicked() {
                 response.request_focus();

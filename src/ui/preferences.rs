@@ -1,5 +1,6 @@
 //! Ventana de preferencias: colores de la interfaz, idioma y actualizaciones.
 
+use super::{close_on_click_outside, reset_click_outside_guard};
 use crate::{i18n::Language, settings::ViewSettings, theme::Palette};
 use eframe::egui::{self, Context, Id, Window};
 
@@ -14,7 +15,7 @@ pub fn show(ctx: &Context, view: &mut ViewSettings) {
     let lang = view.language;
     let tr = lang.tr();
 
-    Window::new(tr.pref_title)
+    let shown = Window::new(tr.pref_title)
         .id(Id::new("preferences_window"))
         .open(&mut open)
         .collapsible(false)
@@ -70,6 +71,16 @@ pub fn show(ctx: &Context, view: &mut ViewSettings) {
                 ui.checkbox(&mut view.check_updates, tr.pref_check_updates);
             }
         });
+
+    let win_id = Id::new("preferences_window");
+    if let Some(resp) = &shown {
+        if close_on_click_outside(ctx, win_id, &resp.response) {
+            open = false;
+        }
+    }
+    if !open {
+        reset_click_outside_guard(ctx, win_id);
+    }
 
     if view.theme != before_theme {
         view.theme.apply(ctx);

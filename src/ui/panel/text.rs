@@ -29,7 +29,11 @@ pub(super) fn text_section(
         .add(Slider::new(&mut f.font_size, 8.0..=72.0).text(tr.text_size))
         .changed();
     changed |= ui
-        .add(Slider::new(&mut f.line_spacing, 1.0..=3.0).text(tr.text_line_spacing))
+        .add(
+            Slider::new(&mut f.line_spacing, 0.9..=4.0)
+                .fixed_decimals(2)
+                .text(tr.text_line_spacing),
+        )
         .changed();
     changed |= ui
         .add(Slider::new(&mut f.letter_spacing, 0.0..=8.0).text(tr.text_letter_spacing))

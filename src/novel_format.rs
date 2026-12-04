@@ -128,8 +128,25 @@ pub fn read_novel_file(path: &Path) -> io::Result<NovelProjectData> {
 
 pub fn write_novel_file(path: &Path, data: &NovelProjectData) -> io::Result<()> {
     let encoded = encode_novel_bytes(data)?;
-    let mut file = fs::File::create(path)?;
-    file.write_all(&encoded)?;
-    file.flush()?;
+    // Escritura atómica: primero el temporal y luego reemplazo, para que un
+    // cierre inesperado no deje el .novel truncado.
+    let file_name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("proyecto.novel");
+    let tmp = path.with_file_name(format!(".{file_name}.tmp"));
+    {
+        let mut file = fs::File::create(&tmp)?;
+        file.write_all(&encoded)?;
+        file.sync_all()?;
+    }
+    if fs::rename(&tmp, path).is_err() {
+        // En Windows el rename no reemplaza: se borra el destino y se reintenta.
+        let _ = fs::remove_file(path);
+        if let Err(e) = fs::rename(&tmp, path) {
+            let _ = fs::remove_file(&tmp);
+            return Err(e);
+        }
+    }
     Ok(())
 }

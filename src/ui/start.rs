@@ -6,8 +6,8 @@ use crate::{
     i18n::Translations,
     novel_format::is_novel_path,
     settings::{
-        character_sheet_template, default_categories, worldbuilding_template, ChapterItem, OpenTab,
-        StartScreen, WorkbenchEntry, WorkbenchSection,
+        character_sheet_template, default_categories, worldbuilding_template, ChapterItem,
+        ChapterKind, OpenTab, StartScreen, WorkbenchEntry, WorkbenchSection,
     },
     theme::color,
 };
@@ -71,13 +71,24 @@ fn short_path_label(path: &PathBuf) -> String {
 
 impl NovelEditor {
     fn open_recent_entry(&mut self, path: PathBuf) {
-        self.push_recent(path.clone());
         if is_novel_path(&path) {
-            if let Ok(data) = crate::novel_format::read_novel_file(&path) {
-                self.apply_project_data(data);
-                self.view.start_screen = StartScreen::Editor;
+            // `load_novel_project` fija la ruta y el nombre del proyecto, así
+            // "Guardar" escribe en este mismo archivo y no en otro.
+            #[cfg(not(target_arch = "wasm32"))]
+            match self.doc.load_novel_project(path.clone()) {
+                Ok(data) => {
+                    self.push_recent(path);
+                    self.apply_project_data(data);
+                    self.view.start_screen = StartScreen::Editor;
+                }
+                Err(e) => {
+                    self.doc.status = format!("No se pudo abrir .novel: {e}");
+                }
             }
+            #[cfg(target_arch = "wasm32")]
+            let _ = path;
         } else {
+            self.push_recent(path.clone());
             self.doc.open_path(path);
             self.reset_project_sections();
             let title = self.doc.format.header.clone();
@@ -121,9 +132,10 @@ impl NovelEditor {
             }
             ProjectTemplate::LightNovel => {
                 self.view.categories = default_categories();
-                self.view.chapters.push(ChapterItem::new(
-                    1,
-                    tr.default_chapter_1.to_owned(),
+                self.view.chapters.push(ChapterItem::new_with_kind(
+                    0,
+                    ChapterKind::Prologue,
+                    ChapterKind::Prologue.label(lang).to_owned(),
                     String::new(),
                 ));
                 self.view.characters.push(WorkbenchEntry::new(
@@ -146,7 +158,7 @@ impl NovelEditor {
                 });
                 self.view.active_section = Some(WorkbenchSection::Story);
                 self.view.active_index = Some(0);
-                self.doc.format.header = tr.default_chapter_1.to_owned();
+                self.doc.format.header = ChapterKind::Prologue.label(lang).to_owned();
                 self.doc.text.clear();
             }
             ProjectTemplate::Worldbuilding => {
@@ -346,6 +358,7 @@ impl NovelEditor {
                                                     .color(muted),
                                             );
                                         } else {
+                                            let mut remove_recent: Option<PathBuf> = None;
                                             egui::ScrollArea::vertical()
                                                 .max_height(210.0)
                                                 .show(ui, |ui| {
@@ -373,7 +386,13 @@ impl NovelEditor {
                                                             );
                                                         }
                                                         let clip_p = ui.painter().with_clip_rect(
-                                                            row_rect.shrink2(Vec2::new(8.0, 2.0)),
+                                                            egui::Rect::from_min_max(
+                                                                row_rect.min + Vec2::new(8.0, 2.0),
+                                                                egui::pos2(
+                                                                    row_rect.right() - 30.0,
+                                                                    row_rect.bottom() - 2.0,
+                                                                ),
+                                                            ),
                                                         );
                                                         clip_p.text(
                                                             egui::pos2(
@@ -400,11 +419,69 @@ impl NovelEditor {
                                                                 muted,
                                                             );
                                                         }
-                                                        if resp.clicked() {
+
+                                                        // Quitar de la lista (no borra el archivo del disco).
+                                                        let remove_rect =
+                                                            egui::Rect::from_center_size(
+                                                                egui::pos2(
+                                                                    row_rect.right() - 14.0,
+                                                                    row_rect.center().y,
+                                                                ),
+                                                                Vec2::splat(20.0),
+                                                            );
+                                                        let remove_resp = ui.interact(
+                                                            remove_rect,
+                                                            egui::Id::new((
+                                                                "recent_remove",
+                                                                &path,
+                                                            )),
+                                                            egui::Sense::click(),
+                                                        );
+                                                        let remove_color = if remove_resp.hovered()
+                                                        {
+                                                            ui.ctx().set_cursor_icon(
+                                                                egui::CursorIcon::PointingHand,
+                                                            );
+                                                            accent
+                                                        } else {
+                                                            muted
+                                                        };
+                                                        ui.painter().text(
+                                                            remove_rect.center(),
+                                                            Align2::CENTER_CENTER,
+                                                            "×",
+                                                            egui::FontId::proportional(14.0),
+                                                            remove_color,
+                                                        );
+                                                        let remove_tip = match self.view.language
+                                                        {
+                                                            crate::i18n::Language::Spanish => {
+                                                                "Quitar de la lista"
+                                                            }
+                                                            crate::i18n::Language::English => {
+                                                                "Remove from list"
+                                                            }
+                                                            crate::i18n::Language::Portuguese => {
+                                                                "Remover da lista"
+                                                            }
+                                                        };
+                                                        let _ = remove_resp
+                                                            .clone()
+                                                            .on_hover_text(remove_tip);
+
+                                                        if remove_resp.clicked() {
+                                                            remove_recent = Some(path.clone());
+                                                        } else if resp.clicked() {
                                                             self.open_recent_entry(path);
                                                         }
                                                     }
                                                 });
+                                            if let Some(path) = remove_recent {
+                                                self.view.recent_files.retain(|p| p != &path);
+                                                crate::document::save_recent_projects(
+                                                    &self.view.recent_files,
+                                                );
+                                            }
                                         }
                                     });
                             });
