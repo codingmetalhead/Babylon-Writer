@@ -26,7 +26,9 @@ pub struct NovelEditor {
     pending_update: Option<ReleaseNotice>,
     #[cfg(target_arch = "wasm32")]
     pub(crate) web_open_rx: Option<Receiver<Result<(String, NovelProjectData), String>>>,
-    /// Última vez que se hizo un guardado automático.
+    /// Última vez que se hizo un guardado automático (solo escritorio:
+    /// `std::time::Instant` no existe en wasm).
+    #[cfg(not(target_arch = "wasm32"))]
     last_autosave: std::time::Instant,
 }
 
@@ -77,6 +79,7 @@ impl NovelEditor {
             pending_update: None,
             #[cfg(target_arch = "wasm32")]
             web_open_rx: None,
+            #[cfg(not(target_arch = "wasm32"))]
             last_autosave: std::time::Instant::now(),
         }
     }
