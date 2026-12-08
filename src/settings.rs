@@ -538,13 +538,21 @@ impl SelectionCategory {
     }
 }
 
+/// Un elemento seleccionable del explorador: una entrada de una categoría o un mapa
+/// (los mapas viven dentro de Mundo junto a las entradas).
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub enum SelItem {
+    Entry(usize),
+    Map(usize),
+}
+
 /// Selección múltiple del workbench. Solo puede haber ítems de UNA categoría a la vez:
 /// al pulsar en otra categoría, la selección anterior se descarta.
 #[derive(Clone, Default)]
 pub struct Selection {
     category: Option<SelectionCategory>,
-    items: BTreeSet<usize>,
-    anchor: Option<usize>,
+    items: BTreeSet<SelItem>,
+    anchor: Option<SelItem>,
 }
 
 impl Selection {
@@ -568,26 +576,83 @@ impl Selection {
     }
 
     pub fn contains(&self, cat: SelectionCategory, idx: usize) -> bool {
-        self.category == Some(cat) && self.items.contains(&idx)
+        self.contains_item(cat, SelItem::Entry(idx))
+    }
+
+    pub fn contains_map(&self, cat: SelectionCategory, idx: usize) -> bool {
+        self.contains_item(cat, SelItem::Map(idx))
+    }
+
+    pub fn contains_item(&self, cat: SelectionCategory, item: SelItem) -> bool {
+        self.category == Some(cat) && self.items.contains(&item)
     }
 
     pub fn indices(&self, cat: SelectionCategory) -> Vec<usize> {
-        if self.category == Some(cat) {
-            self.items.iter().copied().collect()
-        } else {
-            Vec::new()
+        if self.category != Some(cat) {
+            return Vec::new();
+        }
+        self.items
+            .iter()
+            .filter_map(|i| match i {
+                SelItem::Entry(n) => Some(*n),
+                SelItem::Map(_) => None,
+            })
+            .collect()
+    }
+
+    pub fn map_indices(&self, cat: SelectionCategory) -> Vec<usize> {
+        if self.category != Some(cat) {
+            return Vec::new();
+        }
+        self.items
+            .iter()
+            .filter_map(|i| match i {
+                SelItem::Map(n) => Some(*n),
+                SelItem::Entry(_) => None,
+            })
+            .collect()
+    }
+
+    /// Cuántos elementos hay seleccionados en total (entradas + mapas).
+    pub fn len(&self) -> usize {
+        self.items.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.items.is_empty()
+    }
+
+    pub fn anchor(&self) -> Option<SelItem> {
+        self.anchor
+    }
+
+    /// Reemplaza (o suma, con `additive`) la selección por un conjunto de filas.
+    /// Se usa para la caja de selección.
+    pub fn select_many(&mut self, cat: SelectionCategory, items: &[SelItem], additive: bool) {
+        if !additive {
+            self.items.clear();
+        }
+        if !items.is_empty() || !additive {
+            self.category = Some(cat);
+        }
+        self.items.extend(items.iter().copied());
+        if !additive {
+            self.anchor = items.first().copied();
+        } else if self.anchor.is_none() {
+            self.anchor = items.first().copied();
         }
     }
 
     /// Clic estilo explorador: clic = solo ese; Ctrl/Cmd = alterna; Shift = rango desde el ancla
-    /// (Ctrl+Shift suma el rango). `baseline` es el ítem abierto de esa categoría: si se empieza
-    /// a multiseleccionar con Ctrl/Shift, entra en la selección como punto de partida.
-    pub fn click(
+    /// (Ctrl+Shift suma el rango). `ordered` es el orden visible de las filas y `baseline` es el
+    /// ítem abierto: si se empieza a multiseleccionar con Ctrl/Shift, entra como punto de partida.
+    pub fn click_item(
         &mut self,
         cat: SelectionCategory,
-        idx: usize,
+        item: SelItem,
         mods: Modifiers,
-        baseline: Option<usize>,
+        ordered: &[SelItem],
+        baseline: Option<SelItem>,
     ) {
         let multi = mods.shift || mods.command;
         if self.category != Some(cat) || self.items.is_empty() {
@@ -595,7 +660,7 @@ impl Selection {
             self.anchor = None;
             self.category = Some(cat);
             if multi {
-                if let Some(b) = baseline {
+                if let Some(b) = baseline.filter(|b| ordered.contains(b)) {
                     self.items.insert(b);
                     self.anchor = Some(b);
                 }
@@ -603,22 +668,60 @@ impl Selection {
         }
 
         if mods.shift {
-            let a = *self.anchor.get_or_insert(idx);
-            let (lo, hi) = (a.min(idx), a.max(idx));
-            if !mods.command {
-                self.items.clear();
+            let anchor = self
+                .anchor
+                .filter(|a| ordered.contains(a))
+                .or(baseline)
+                .unwrap_or(item);
+            let ai = ordered.iter().position(|x| *x == anchor);
+            let bi = ordered.iter().position(|x| *x == item);
+            if let (Some(ai), Some(bi)) = (ai, bi) {
+                let (lo, hi) = (ai.min(bi), ai.max(bi));
+                if !mods.command {
+                    self.items.clear();
+                }
+                self.items.extend(ordered[lo..=hi].iter().copied());
+                self.anchor = Some(anchor);
+            } else {
+                if !mods.command {
+                    self.items.clear();
+                }
+                self.items.insert(item);
+                self.anchor = Some(item);
             }
-            self.items.extend(lo..=hi);
         } else if mods.command {
-            if !self.items.remove(&idx) {
-                self.items.insert(idx);
+            if !self.items.remove(&item) {
+                self.items.insert(item);
             }
-            self.anchor = Some(idx);
+            self.anchor = Some(item);
         } else {
             self.items.clear();
-            self.items.insert(idx);
-            self.anchor = Some(idx);
+            self.items.insert(item);
+            self.anchor = Some(item);
         }
+    }
+
+    /// Clic simple por índice (papelera y otros listados sin mapas).
+    pub fn click(
+        &mut self,
+        cat: SelectionCategory,
+        idx: usize,
+        mods: Modifiers,
+        baseline: Option<usize>,
+    ) {
+        let anchor_idx = match self.anchor {
+            Some(SelItem::Entry(i)) if self.category == Some(cat) => Some(i),
+            _ => None,
+        };
+        let hi = idx.max(anchor_idx.unwrap_or(idx));
+        let ordered: Vec<SelItem> = (0..=hi).map(SelItem::Entry).collect();
+        self.click_item(
+            cat,
+            SelItem::Entry(idx),
+            mods,
+            &ordered,
+            baseline.map(SelItem::Entry),
+        );
     }
 }
 

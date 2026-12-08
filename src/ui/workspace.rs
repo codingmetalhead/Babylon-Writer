@@ -3,7 +3,9 @@ use super::cartography::art::{self as art, Icon};
 use crate::{
     document::Document,
     i18n::Language,
-    settings::{OpenTab, SelectionCategory, ViewMode, ViewSettings, WorkbenchSection},
+    settings::{
+        OpenTab, SelItem, SelectionCategory, ViewMode, ViewSettings, WorkbenchSection,
+    },
     theme::color,
 };
 use eframe::egui::{self, Frame, Id, Pos2, Sense, Stroke, TextEdit, ViewportBuilder, ViewportId};
@@ -11,13 +13,27 @@ use eframe::egui::{self, Frame, Id, Pos2, Sense, Stroke, TextEdit, ViewportBuild
 /// Lo que se está arrastrando en el workbench.
 #[derive(Clone)]
 enum DragSource {
-    Entries {
+    Items {
         section: WorkbenchSection,
-        indices: Vec<usize>,
+        entries: Vec<usize>,
+        maps: Vec<usize>,
     },
-    Maps {
-        indices: Vec<usize>,
-    },
+}
+
+/// Caja de selección que se está arrastrando desde un espacio vacío.
+#[derive(Clone)]
+struct Marquee {
+    section: WorkbenchSection,
+    start: Pos2,
+    additive: bool,
+}
+
+/// Una fila dibujada este frame: se usa para la caja de selección.
+#[derive(Clone, Copy)]
+struct FrameRow {
+    section: WorkbenchSection,
+    item: SelItem,
+    rect: egui::Rect,
 }
 
 #[derive(Default, Clone)]
@@ -39,6 +55,11 @@ struct WorkspaceState {
     focus_shelf_input: bool,
     /// Archivos que se están arrastrando hacia una estantería.
     drag_source: Option<DragSource>,
+    /// Filas dibujadas en el frame actual (para la caja de selección).
+    frame_rows: Vec<FrameRow>,
+    /// Zonas que no deben iniciar una caja de selección (filas, cabeceras, botones).
+    frame_blocks: Vec<egui::Rect>,
+    marquee: Option<Marquee>,
 }
 
 fn save_current_into_view(doc: &Document, view: &mut ViewSettings) {
@@ -556,6 +577,8 @@ fn item_row(
     state: &mut WorkspaceState,
     switch_to: &mut Option<(WorkbenchSection, usize)>,
     delete_batch: &mut Option<(WorkbenchSection, Vec<usize>)>,
+    delete_maps: &mut Option<Vec<usize>>,
+    ordered: &[SelItem],
     is_active: bool,
     indent: f32,
 ) -> Option<egui::Rect> {
@@ -624,18 +647,16 @@ fn item_row(
 
         if resp.clicked() {
             let mods = ui.input(|i| i.modifiers);
+            let baseline = active_sel(view, section);
             if mods.shift || mods.command {
-                let baseline = if view.active_section == Some(section) {
-                    view.active_index
-                } else {
-                    None
-                };
-                view.selection.click(cat, idx, mods, baseline);
+                view.selection
+                    .click_item(cat, SelItem::Entry(idx), mods, ordered, baseline);
                 if section == WorkbenchSection::Resources {
                     view.selected_resource = Some(idx);
                 }
             } else {
-                view.selection.click(cat, idx, mods, None);
+                view.selection
+                    .click_item(cat, SelItem::Entry(idx), mods, ordered, None);
                 if section == WorkbenchSection::Resources {
                     view.selected_resource = Some(idx);
                 }
@@ -650,18 +671,17 @@ fn item_row(
         }
         if resp.drag_started() {
             // Arrastrar un archivo (o toda la selección) hacia una estantería.
-            let items = if view.selection.owns(cat) && view.selection.contains(cat, idx) {
-                view.selection.indices(cat)
-            } else {
-                view.selection.click(cat, idx, egui::Modifiers::NONE, None);
+            if !view.selection.contains(cat, idx) {
+                view.selection
+                    .click_item(cat, SelItem::Entry(idx), egui::Modifiers::NONE, ordered, None);
                 if section == WorkbenchSection::Resources {
                     view.selected_resource = Some(idx);
                 }
-                vec![idx]
-            };
-            state.drag_source = Some(DragSource::Entries {
+            }
+            state.drag_source = Some(DragSource::Items {
                 section,
-                indices: items,
+                entries: view.selection.indices(cat),
+                maps: view.selection.map_indices(cat),
             });
         }
         if resp.dragged() {
@@ -671,40 +691,39 @@ fn item_row(
             // Clic derecho sobre un ítem fuera de la selección: pasa a ser la selección.
             if !view.selection.contains(cat, idx) {
                 view.selection
-                    .click(cat, idx, egui::Modifiers::NONE, None);
+                    .click_item(cat, SelItem::Entry(idx), egui::Modifiers::NONE, ordered, None);
                 if section == WorkbenchSection::Resources {
                     view.selected_resource = Some(idx);
                 }
             }
-            let selected = view.selection.indices(cat);
-            if selected.len() <= 1 && ui.button(tr.wb_rename).clicked() {
+            let single = view.selection.len() <= 1;
+            if single && ui.button(tr.wb_rename).clicked() {
                 *switch_to = Some(target);
                 state.renaming_target = Some(target);
                 state.focus_rename_input = true;
                 state.rename_buf = item_title(view, section, idx);
                 ui.close_menu();
             }
-            ui.menu_button(tr.wb_move_to_shelf, |ui| {
-                let names = view.shelf_names(section).to_vec();
-                if ui.button(tr.wb_no_shelf).clicked() {
-                    for i in &selected {
-                        view.set_item_shelf(section, *i, None);
-                    }
-                    doc.dirty = true;
-                    ui.close_menu();
-                }
-                for name in names {
-                    if ui.button(&name).clicked() {
-                        for i in &selected {
-                            view.set_item_shelf(section, *i, Some(name.clone()));
-                        }
+            if single {
+                ui.menu_button(tr.wb_move_to_shelf, |ui| {
+                    let names = view.shelf_names(section).to_vec();
+                    if ui.button(tr.wb_no_shelf).clicked() {
+                        view.set_item_shelf(section, idx, None);
                         doc.dirty = true;
                         ui.close_menu();
                     }
-                }
-            });
+                    for name in names {
+                        if ui.button(&name).clicked() {
+                            view.set_item_shelf(section, idx, Some(name.clone()));
+                            doc.dirty = true;
+                            ui.close_menu();
+                        }
+                    }
+                });
+            }
             if ui.button(tr.wb_delete).clicked() {
-                *delete_batch = Some((section, selected));
+                *delete_batch = Some((section, view.selection.indices(cat)));
+                *delete_maps = Some(view.selection.map_indices(cat));
                 ui.close_menu();
             }
         });
@@ -720,11 +739,15 @@ fn map_row(
     doc: &mut Document,
     view: &mut ViewSettings,
     state: &mut WorkspaceState,
+    delete_batch: &mut Option<(WorkbenchSection, Vec<usize>)>,
+    delete_maps: &mut Option<Vec<usize>>,
+    ordered: &[SelItem],
     indent: f32,
 ) -> Option<egui::Rect> {
     let theme = view.theme;
     let tr = view.language.tr();
     let input_id = Id::new("workspace_rename_map");
+    let cat = SelectionCategory::Worldbuilding;
 
     ui.horizontal(|ui| {
         if indent > 0.0 {
@@ -758,7 +781,8 @@ fn map_row(
             .get(idx)
             .map(|e| e.title.clone())
             .unwrap_or_default();
-        let highlighted = view.preview_map == Some(idx);
+        let selected = view.selection.owns(cat) && view.selection.contains_map(cat, idx);
+        let highlighted = selected || (!view.selection.owns(cat) && view.preview_map == Some(idx));
         let (rect, resp) = ui.allocate_exact_size(
             egui::vec2(ui.available_width().max(60.0), 22.0),
             Sense::click_and_drag(),
@@ -790,7 +814,13 @@ fn map_row(
             },
         );
         if resp.clicked() {
-            view.preview_map = Some(idx);
+            let mods = ui.input(|i| i.modifiers);
+            let baseline = active_sel(view, WorkbenchSection::Worldbuilding);
+            view.selection
+                .click_item(cat, SelItem::Map(idx), mods, ordered, baseline);
+            if !mods.shift && !mods.command {
+                view.preview_map = Some(idx);
+            }
         }
         if resp.double_clicked() {
             state.renaming_map = Some(idx);
@@ -803,13 +833,36 @@ fn map_row(
                 .unwrap_or_default();
         }
         if resp.drag_started() {
-            state.drag_source = Some(DragSource::Maps { indices: vec![idx] });
+            if !view.selection.contains_map(cat, idx) {
+                view.selection.click_item(
+                    cat,
+                    SelItem::Map(idx),
+                    egui::Modifiers::NONE,
+                    ordered,
+                    None,
+                );
+            }
+            state.drag_source = Some(DragSource::Items {
+                section: WorkbenchSection::Worldbuilding,
+                entries: view.selection.indices(cat),
+                maps: view.selection.map_indices(cat),
+            });
         }
         if resp.dragged() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
         }
         resp.context_menu(|ui| {
-            if ui.button(tr.wb_rename).clicked() {
+            if !view.selection.contains_map(cat, idx) {
+                view.selection.click_item(
+                    cat,
+                    SelItem::Map(idx),
+                    egui::Modifiers::NONE,
+                    ordered,
+                    None,
+                );
+            }
+            let single = view.selection.len() <= 1;
+            if single && ui.button(tr.wb_rename).clicked() {
                 state.renaming_map = Some(idx);
                 state.focus_rename_input = true;
                 state.rename_buf = view
@@ -820,25 +873,46 @@ fn map_row(
                     .unwrap_or_default();
                 ui.close_menu();
             }
-            ui.menu_button(tr.wb_move_to_shelf, |ui| {
-                let names = view.shelf_names(WorkbenchSection::Worldbuilding).to_vec();
-                if ui.button(tr.wb_no_shelf).clicked() {
-                    view.cartography.set_map_shelf(idx, None);
-                    doc.dirty = true;
-                    ui.close_menu();
-                }
-                for name in names {
-                    if ui.button(&name).clicked() {
-                        view.cartography.set_map_shelf(idx, Some(name.clone()));
+            if single {
+                ui.menu_button(tr.wb_move_to_shelf, |ui| {
+                    let names = view.shelf_names(WorkbenchSection::Worldbuilding).to_vec();
+                    if ui.button(tr.wb_no_shelf).clicked() {
+                        view.cartography.set_map_shelf(idx, None);
                         doc.dirty = true;
                         ui.close_menu();
                     }
-                }
-            });
+                    for name in names {
+                        if ui.button(&name).clicked() {
+                            view.cartography.set_map_shelf(idx, Some(name.clone()));
+                            doc.dirty = true;
+                            ui.close_menu();
+                        }
+                    }
+                });
+            }
+            if ui.button(tr.wb_delete).clicked() {
+                *delete_batch = Some((WorkbenchSection::Worldbuilding, view.selection.indices(cat)));
+                *delete_maps = Some(view.selection.map_indices(cat));
+                ui.close_menu();
+            }
         });
         Some(rect)
     })
     .inner
+}
+
+/// Ítem abierto de una categoría, para usarlo como ancla de la selección.
+fn active_sel(view: &ViewSettings, section: WorkbenchSection) -> Option<SelItem> {
+    if section == WorkbenchSection::Worldbuilding {
+        if let Some(mi) = view.preview_map {
+            return Some(SelItem::Map(mi));
+        }
+    }
+    if view.active_section == Some(section) {
+        view.active_index.map(SelItem::Entry)
+    } else {
+        None
+    }
 }
 
 /// Cabecera de una estantería dentro de una categoría. Devuelve su rectángulo
@@ -887,8 +961,7 @@ fn shelf_row(
         Sense::click(),
     );
     let drag_over = state.drag_source.as_ref().is_some_and(|src| match src {
-        DragSource::Entries { section: s, .. } => *s == section,
-        DragSource::Maps { .. } => section == WorkbenchSection::Worldbuilding,
+        DragSource::Items { section: s, .. } => *s == section,
     }) && ui
         .input(|i| i.pointer.interact_pos())
         .is_some_and(|p| rect.contains(p));
@@ -971,6 +1044,7 @@ fn item_list(
     state: &mut WorkspaceState,
     switch_to: &mut Option<(WorkbenchSection, usize)>,
     delete_batch: &mut Option<(WorkbenchSection, Vec<usize>)>,
+    delete_maps: &mut Option<Vec<usize>>,
     header_y: f32,
     guide_x: f32,
 ) {
@@ -1000,6 +1074,33 @@ fn item_list(
     if count == 0 && shelves.is_empty() && maps.is_empty() {
         return;
     }
+    // Orden visible de las filas (para Shift+clic y la caja de selección).
+    let mut ordered: Vec<SelItem> = Vec::new();
+    for idx in 0..count {
+        if view.item_shelf(section, idx).is_none() {
+            ordered.push(SelItem::Entry(idx));
+        }
+    }
+    for (mi, _) in &maps {
+        if view.cartography.map_shelf(*mi).is_none() {
+            ordered.push(SelItem::Map(*mi));
+        }
+    }
+    for name in &shelves {
+        if shelf_is_collapsed(state, section, name) {
+            continue;
+        }
+        for idx in 0..count {
+            if view.item_shelf(section, idx).as_deref() == Some(name.as_str()) {
+                ordered.push(SelItem::Entry(idx));
+            }
+        }
+        for (mi, _) in &maps {
+            if view.cartography.map_shelf(*mi).as_deref() == Some(name.as_str()) {
+                ordered.push(SelItem::Map(*mi));
+            }
+        }
+    }
     let theme = view.theme;
     let tr = view.language.tr();
     let cat = SelectionCategory::from_section(section);
@@ -1028,18 +1129,32 @@ fn item_list(
                     state,
                     switch_to,
                     delete_batch,
+                    delete_maps,
+                    &ordered,
                     is_active,
                     0.0,
                 ) {
                     root_rects.push(rect);
+                    state.frame_rows.push(FrameRow {
+                        section,
+                        item: SelItem::Entry(idx),
+                        rect,
+                    });
                 }
             }
             for (mi, _) in &maps {
                 if view.cartography.map_shelf(*mi).is_some() {
                     continue;
                 }
-                if let Some(rect) = map_row(ui, *mi, doc, view, state, 0.0) {
+                if let Some(rect) =
+                    map_row(ui, *mi, doc, view, state, delete_batch, delete_maps, &ordered, 0.0)
+                {
                     root_rects.push(rect);
+                    state.frame_rows.push(FrameRow {
+                        section,
+                        item: SelItem::Map(*mi),
+                        rect,
+                    });
                 }
             }
 
@@ -1083,15 +1198,37 @@ fn item_list(
                             state,
                             switch_to,
                             delete_batch,
+                            delete_maps,
+                            &ordered,
                             is_active,
                             14.0,
                         ) {
                             rows.push(rect);
+                            state.frame_rows.push(FrameRow {
+                                section,
+                                item: SelItem::Entry(idx),
+                                rect,
+                            });
                         }
                     }
                     for mi in map_indices {
-                        if let Some(rect) = map_row(ui, mi, doc, view, state, 14.0) {
+                        if let Some(rect) = map_row(
+                            ui,
+                            mi,
+                            doc,
+                            view,
+                            state,
+                            delete_batch,
+                            delete_maps,
+                            &ordered,
+                            14.0,
+                        ) {
                             rows.push(rect);
+                            state.frame_rows.push(FrameRow {
+                                section,
+                                item: SelItem::Map(mi),
+                                rect,
+                            });
                         }
                     }
                 }
@@ -1102,27 +1239,25 @@ fn item_list(
                         .is_some_and(|p| h.contains(p));
                     let released = ui.input(|i| i.pointer.any_released());
                     if pointer_over && released {
-                        if let Some(src) = state.drag_source.take() {
-                            let moved = match src {
-                                DragSource::Entries {
-                                    section: from_section,
-                                    indices,
-                                } if from_section == section => {
-                                    for i in indices {
-                                        view.set_item_shelf(section, i, Some(name.clone()));
-                                    }
-                                    true
+                        if let Some(DragSource::Items {
+                            section: from_section,
+                            entries,
+                            maps,
+                        }) = state.drag_source.take()
+                        {
+                            let mut moved = false;
+                            if from_section == section {
+                                for i in entries {
+                                    view.set_item_shelf(section, i, Some(name.clone()));
+                                    moved = true;
                                 }
-                                DragSource::Maps { indices }
-                                    if section == WorkbenchSection::Worldbuilding =>
-                                {
-                                    for mi in indices {
-                                        view.cartography.set_map_shelf(mi, Some(name.clone()));
-                                    }
-                                    true
+                            }
+                            if section == WorkbenchSection::Worldbuilding {
+                                for mi in maps {
+                                    view.cartography.set_map_shelf(mi, Some(name.clone()));
+                                    moved = true;
                                 }
-                                _ => false,
-                            };
+                            }
                             if moved {
                                 doc.dirty = true;
                                 if shelf_is_collapsed(state, section, &name) {
@@ -1131,6 +1266,7 @@ fn item_list(
                             }
                         }
                     }
+                    state.frame_blocks.push(h);
                     shelf_groups.push((h, rows));
                 }
             }
@@ -1156,9 +1292,12 @@ fn item_list(
                             let final_name = view.add_shelf(section, &raw);
                             if !final_name.is_empty() {
                                 // Si hay algo seleccionado, entra directo a la estantería.
-                                let selected = view.selection.indices(cat);
-                                for i in selected {
+                                for i in view.selection.indices(cat) {
                                     view.set_item_shelf(section, i, Some(final_name.clone()));
+                                }
+                                for mi in view.selection.map_indices(cat) {
+                                    view.cartography
+                                        .set_map_shelf(mi, Some(final_name.clone()));
                                 }
                                 doc.dirty = true;
                             }
@@ -1182,6 +1321,7 @@ fn item_list(
                     state.shelf_buf.clear();
                     state.focus_shelf_input = true;
                 }
+                state.frame_blocks.push(btn.rect);
                 if btn.hovered() {
                     ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                 }
@@ -1246,29 +1386,35 @@ fn item_list(
     }
 
     // Fantasma junto al puntero mientras se arrastra un archivo.
-    if let Some(src) = &state.drag_source {
-        let label = match src {
-            DragSource::Entries {
-                section: drag_section,
-                indices,
-            } if *drag_section == section => indices
-                .first()
-                .map(|&first| format!("{} {}", icon, item_label(view, section, first))),
-            DragSource::Maps { indices } if section == WorkbenchSection::Worldbuilding => {
-                indices.first().map(|&mi| {
-                    let title = view
-                        .cartography
-                        .maps
-                        .get(mi)
-                        .map(|e| e.title.clone())
-                        .unwrap_or_default();
-                    format!("🗺 {title}")
-                })
+    if let Some(DragSource::Items {
+        section: drag_section,
+        entries,
+        maps,
+    }) = &state.drag_source
+    {
+        let mut label = None;
+        if *drag_section == section {
+            if let Some(&first) = entries.first() {
+                label = Some(format!("{} {}", icon, item_label(view, section, first)));
             }
-            _ => None,
-        };
-        if let (Some(text), Some(pos)) = (label, ui.input(|i| i.pointer.interact_pos())) {
-            {
+        }
+        if label.is_none() && section == WorkbenchSection::Worldbuilding {
+            if let Some(&mi) = maps.first() {
+                let title = view
+                    .cartography
+                    .maps
+                    .get(mi)
+                    .map(|e| e.title.clone())
+                    .unwrap_or_default();
+                label = Some(format!("🗺 {title}"));
+            }
+        }
+        if let Some(mut text) = label {
+            let total = entries.len() + maps.len();
+            if total > 1 {
+                text = format!("{text}  +{}", total - 1);
+            }
+            if let Some(pos) = ui.input(|i| i.pointer.interact_pos()) {
                 let galley = ui.painter().layout_no_wrap(
                     text,
                     egui::FontId::proportional(12.5),
@@ -1297,6 +1443,90 @@ fn item_list(
 }
 
 
+/// Caja de selección: se inicia al pulsar en una zona vacía y selecciona las filas
+/// que quedan dentro del rectángulo mientras se arrastra.
+fn handle_marquee(ui: &egui::Ui, view: &mut ViewSettings, state: &mut WorkspaceState) {
+    let (pressed, released, pointer, mods) = ui.input(|i| {
+        (
+            i.pointer.primary_pressed(),
+            i.pointer.any_released(),
+            i.pointer.interact_pos(),
+            i.modifiers,
+        )
+    });
+
+    if state.marquee.is_none() && pressed {
+        if let Some(p) = pointer {
+            if ui.clip_rect().contains(p)
+                && !state.frame_blocks.iter().any(|r| r.contains(p))
+                && !state.frame_rows.iter().any(|r| r.rect.contains(p))
+                && !state.frame_rows.is_empty()
+            {
+                let mut best: Option<(f32, WorkbenchSection)> = None;
+                for row in &state.frame_rows {
+                    let d = if row.rect.y_range().contains(p.y) {
+                        0.0
+                    } else {
+                        (row.rect.center().y - p.y).abs()
+                    };
+                    if best.map_or(true, |(bd, _)| d < bd) {
+                        best = Some((d, row.section));
+                    }
+                }
+                if let Some((_, section)) = best {
+                    state.marquee = Some(Marquee {
+                        section,
+                        start: p,
+                        additive: mods.shift || mods.command,
+                    });
+                }
+            }
+        }
+    }
+
+    let Some(m) = state.marquee.clone() else {
+        return;
+    };
+    let Some(cur) = pointer else {
+        if released {
+            state.marquee = None;
+        }
+        return;
+    };
+    let rect = egui::Rect::from_two_pos(m.start, cur);
+    let dragged = (cur - m.start).length() > 4.0;
+    let cat = SelectionCategory::from_section(m.section);
+
+    if dragged {
+        let hits: Vec<SelItem> = state
+            .frame_rows
+            .iter()
+            .filter(|r| r.section == m.section && rect.intersects(r.rect))
+            .map(|r| r.item)
+            .collect();
+        view.selection.select_many(cat, &hits, m.additive);
+    }
+
+    if dragged {
+        let theme = view.theme;
+        let painter = ui.painter();
+        painter.rect_filled(rect, 2.0, color(theme.accent).gamma_multiply(0.10));
+        painter.rect_stroke(
+            rect,
+            2.0,
+            Stroke::new(1.0_f32, color(theme.accent)),
+            egui::StrokeKind::Inside,
+        );
+    }
+
+    if released {
+        if !dragged && !m.additive {
+            view.selection.clear();
+        }
+        state.marquee = None;
+    }
+}
+
 /// Contenido del explorador, compartido entre el panel acoplado y el viewport flotante.
 /// Contenido del explorador, compartido entre el panel acoplado y el viewport flotante.
 fn content(
@@ -1308,6 +1538,7 @@ fn content(
 ) -> Option<(WorkbenchSection, usize)> {
     let mut switch_to: Option<(WorkbenchSection, usize)> = None;
     let mut delete_batch: Option<(WorkbenchSection, Vec<usize>)> = None;
+    let mut delete_maps: Option<Vec<usize>> = None;
     let theme = view.theme;
     let muted = color(theme.muted);
     let tr = view.language.tr();
@@ -1315,6 +1546,8 @@ fn content(
     let spine_x = ui.max_rect().left() + 5.0;
     let spine_top_y = ui.cursor().top() + 2.0;
     let line_stroke = Stroke::new(1.0_f32, color(theme.border));
+    state.frame_rows.clear();
+    state.frame_blocks.clear();
     ui.add_space(4.0);
 
     // --- CATEGORÍAS VISIBLES ---
@@ -1344,9 +1577,9 @@ fn content(
             egui::pos2(ui.max_rect().left(), header.rect.top() - 2.0),
             egui::pos2(ui.max_rect().right(), header.rect.bottom() + 2.0),
         );
+        state.frame_blocks.push(header_bar);
         let drag_from_section = state.drag_source.as_ref().is_some_and(|src| match src {
-            DragSource::Entries { section: s, .. } => *s == section,
-            DragSource::Maps { .. } => section == WorkbenchSection::Worldbuilding,
+            DragSource::Items { section: s, .. } => *s == section,
         });
         if drag_from_section
             && ui
@@ -1354,26 +1587,23 @@ fn content(
                 .is_some_and(|p| header_bar.contains(p))
             && ui.input(|i| i.pointer.any_released())
         {
-            if let Some(src) = state.drag_source.take() {
-                match src {
-                    DragSource::Entries {
-                        section: from_section,
-                        indices,
-                    } if from_section == section => {
-                        for i in indices {
-                            view.set_item_shelf(section, i, None);
-                        }
-                        doc.dirty = true;
+            if let Some(DragSource::Items {
+                section: from_section,
+                entries,
+                maps,
+            }) = state.drag_source.take()
+            {
+                if from_section == section {
+                    for i in entries {
+                        view.set_item_shelf(section, i, None);
                     }
-                    DragSource::Maps { indices }
-                        if section == WorkbenchSection::Worldbuilding =>
-                    {
-                        for mi in indices {
-                            view.cartography.set_map_shelf(mi, None);
-                        }
-                        doc.dirty = true;
+                    doc.dirty = true;
+                }
+                if section == WorkbenchSection::Worldbuilding {
+                    for mi in maps {
+                        view.cartography.set_map_shelf(mi, None);
                     }
-                    _ => {}
+                    doc.dirty = true;
                 }
             }
         }
@@ -1434,11 +1664,15 @@ fn content(
                 state,
                 &mut switch_to,
                 &mut delete_batch,
+                &mut delete_maps,
                 header_y,
                 spine_x + 11.0,
             );
         }
     }
+
+    // Caja de selección desde una zona vacía del explorador.
+    handle_marquee(ui, view, state);
 
     // Al soltar en cualquier lado se termina el arrastre (las estanterías ya
     // tuvieron su oportunidad de recibirlo mientras se dibujaban).
@@ -1577,6 +1811,10 @@ fn content(
                     if !idxs.is_empty() {
                         delete_batch = Some((sec, idxs));
                     }
+                    let maps = view.selection.map_indices(cat);
+                    if !maps.is_empty() {
+                        delete_maps = Some(maps);
+                    }
                 }
             }
             None => {}
@@ -1609,27 +1847,46 @@ fn content(
         doc.dirty = true;
     }
 
-    // Borrar desde el workbench = mover a la papelera (sin confirmación, es recuperable).
-    if let Some((sec, idxs)) = delete_batch {
-        // Guarda lo editado antes de que los ítems salgan de la lista.
-        save_current_into_view(doc, view);
-        let snapshot = view.snapshot_workbench(&doc.text, &doc.format.header);
-
-        if view.move_many_to_trash(sec, &idxs) > 0 {
-            view.push_undo(snapshot);
-            state.renaming_target = None;
+    // Borrar mapas seleccionados (no viven en la papelera).
+    if let Some(mut maps) = delete_maps {
+        maps.sort_unstable();
+        maps.dedup();
+        if !maps.is_empty() {
+            for mi in maps.into_iter().rev() {
+                view.cartography.delete_map(mi);
+            }
+            view.preview_map = None;
+            view.selection.clear();
             doc.status.clear();
             doc.dirty = true;
+        }
+    }
 
-            if sec != WorkbenchSection::Resources {
-                if let (Some(cur_sec), Some(cur_idx)) = (view.active_section, view.active_index) {
-                    switch_to = Some((cur_sec, cur_idx));
-                } else if let Some(first) = view.open_tabs.first().copied() {
-                    switch_to = Some((first.section, first.index));
-                } else {
-                    view.has_pages = false;
-                    doc.text.clear();
-                    doc.format.header.clear();
+    // Borrar desde el workbench = mover a la papelera (sin confirmación, es recuperable).
+    if let Some((sec, idxs)) = delete_batch {
+        if idxs.is_empty() {
+            // Puede ser un borrado solo de mapas, ya atendido arriba.
+        } else {
+            // Guarda lo editado antes de que los ítems salgan de la lista.
+            save_current_into_view(doc, view);
+            let snapshot = view.snapshot_workbench(&doc.text, &doc.format.header);
+
+            if view.move_many_to_trash(sec, &idxs) > 0 {
+                view.push_undo(snapshot);
+                state.renaming_target = None;
+                doc.status.clear();
+                doc.dirty = true;
+
+                if sec != WorkbenchSection::Resources {
+                    if let (Some(cur_sec), Some(cur_idx)) = (view.active_section, view.active_index) {
+                        switch_to = Some((cur_sec, cur_idx));
+                    } else if let Some(first) = view.open_tabs.first().copied() {
+                        switch_to = Some((first.section, first.index));
+                    } else {
+                        view.has_pages = false;
+                        doc.text.clear();
+                        doc.format.header.clear();
+                    }
                 }
             }
         }
