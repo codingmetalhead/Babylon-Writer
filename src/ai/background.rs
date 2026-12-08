@@ -91,6 +91,8 @@ struct Hub {
     /// Modelo que dejamos cargado en Ollama (host, modelo).
     loaded: Mutex<Option<(String, String)>>,
     current_cancel: Mutex<Option<Arc<AtomicBool>>>,
+    /// `.novel` abierto (ruta, generación de la sección oculta) donde se escriben los resúmenes.
+    project: Mutex<Option<(PathBuf, u64)>>,
 }
 
 fn hub() -> &'static Hub {
@@ -113,6 +115,7 @@ fn hub() -> &'static Hub {
         run_lock: Mutex::new(()),
         loaded: Mutex::new(None),
         current_cancel: Mutex::new(None),
+        project: Mutex::new(None),
     })
 }
 
@@ -331,8 +334,6 @@ enum Step {
     Idle,
     /// Error de Ollama: reintenta en un rato.
     Failed(String),
-    /// Error del texto (no se arregla reintentando): espera a que cambie.
-    Blocked(String),
 }
 
 enum Stop {
@@ -359,6 +360,8 @@ struct Run {
     last_ram: Instant,
     ram_pct: u32,
     seen_gen: u64,
+    /// Documentos que fallaron (Ollama o texto): se saltean hasta `Instant` y la cola sigue.
+    deferred: Vec<(DocRef, Instant)>,
     last_state: WState,
     last_progress: (usize, usize),
 }
@@ -522,10 +525,6 @@ impl Run {
                 Step::Failed(e) => {
                     self.set_state(WState::Error(e));
                     self.sleep_until_wake(RETRY_WAIT);
-                }
-                Step::Blocked(e) => {
-                    self.set_state(WState::Error(e));
-                    self.sleep_until_wake(Duration::from_secs(u64::MAX / 4));
                 }
             }
         }
@@ -691,6 +690,17 @@ impl Run {
         }
     }
 
+    fn is_deferred(&self, r: &DocRef) -> bool {
+        self.deferred.iter().any(|(d, until)| d == r && Instant::now() < *until)
+    }
+
+    /// Un documento falló: se registra, se aparta un rato y se sigue con el siguiente.
+    fn defer(&mut self, r: &DocRef, why: &str) {
+        eprintln!("[ai] Resúmenes: se saltea «{}» ({}) por ahora: {why}", r.title, r.id());
+        self.deferred.retain(|(d, _)| d != r);
+        self.deferred.push((r.clone(), Instant::now() + RETRY_WAIT));
+    }
+
     /// Un paso de trabajo: el primer documento (en orden) que no está al día avanza una escena (o su
     /// resumen final). Los documentos al día se saltean sin leerlos.
     fn step(&mut self, jobs: &[Job]) -> Step {
@@ -707,10 +717,13 @@ impl Run {
                     self.set_progress(jobs.len(), jobs.len());
                     return Step::Idle;
                 }
+                // Ollama no responde: se reintenta en un rato (no hay nada que saltear).
                 return Step::Failed(e);
             }
         }
         let total = jobs.len();
+        self.deferred.retain(|(_, until)| Instant::now() < *until);
+        let mut deferred_pending = false;
         let fast: Vec<bool> = jobs.iter().map(|j| summary_store::is_verified(&j.r, &self.model)).collect();
         let mut done = fast.iter().filter(|b| **b).count();
         self.set_progress(done, total);
@@ -719,9 +732,16 @@ impl Run {
             if fast[i] {
                 continue;
             }
+            if self.is_deferred(&j.r) {
+                deferred_pending = true;
+                continue;
+            }
             let scenes = match compute_scenes(&j.text) {
                 Ok(s) => s,
                 Err(e) => {
+                    // Error del texto: se registra, se aparta y se sigue con el siguiente documento.
+                    self.defer(&j.r, &e);
+                    deferred_pending = true;
                     blocked.get_or_insert(e);
                     continue;
                 }
@@ -729,20 +749,33 @@ impl Run {
             self.cur = Some(j.r.clone());
             let stored = summary_store::load_for(&j.r);
             if let Some(s) = scenes.iter().find(|s| !processed(&stored, s, &self.model)) {
-                return self.do_scene(&scenes, s, &stored, &j.text);
+                return match self.do_scene(&scenes, s, &stored, &j.text) {
+                    Step::Failed(e) => {
+                        self.defer(&j.r, &e);
+                        Step::Again
+                    }
+                    other => other,
+                };
             }
             if need_final(&stored, &scenes, &self.model) {
-                return self.do_final(&scenes, &stored);
+                return match self.do_final(&scenes, &stored) {
+                    Step::Failed(e) => {
+                        self.defer(&j.r, &e);
+                        Step::Again
+                    }
+                    other => other,
+                };
             }
             // Escenas y resumen final ya están: solo se anota que el documento está al día.
             summary_store::verify_for(&j.r, &self.model);
             done += 1;
             self.set_progress(done, total);
         }
-        match blocked {
-            Some(e) => Step::Blocked(e),
-            None => Step::Idle,
+        if deferred_pending {
+            // Quedan documentos apartados por un error: se reintentan cuando venza su espera.
+            return Step::Failed(blocked.unwrap_or_else(|| "reintentando documentos con error".to_owned()));
         }
+        Step::Idle
     }
 
     /// Eventos de una escena: una sola llamada por fragmento (importancia + cita), validados contra
@@ -971,6 +1004,8 @@ impl Run {
         };
         match summary_store::save_for(&cur, &out, final_short.is_some()) {
             Ok(()) => {
+                // Queda escrito en el .novel enseguida, sin esperar a que el autor guarde.
+                persist_to_disk();
                 lk(&hub().progress).version += 1;
                 self.ctx.request_repaint();
             }
@@ -985,6 +1020,58 @@ fn with_key_picks(extract: &str) -> String {
         return extract.to_owned();
     }
     prompt::apply_key_picks(extract, &prompt::fallback_key_indices(extract))
+}
+
+/// Registra el `.novel` abierto para que los resúmenes se escriban en él (solo ese campo).
+fn set_project_file(path: Option<PathBuf>) {
+    let target = path
+        .filter(|p| crate::novel_format::is_novel_path(p))
+        .map(|p| (p, ai_sidecar::generation()));
+    let h = hub();
+    let mut cur = lk(&h.project);
+    if *cur != target {
+        *cur = target;
+    }
+}
+
+/// Como mucho un reintento de escritura cada 10 s.
+/// Espera entre reintentos si la escritura en el .novel falló.
+const PERSIST_RETRY: Duration = Duration::from_secs(10);
+
+fn persist_retry_lock() -> &'static Mutex<Option<Instant>> {
+    static LAST_FAIL: OnceLock<Mutex<Option<Instant>>> = OnceLock::new();
+    LAST_FAIL.get_or_init(|| Mutex::new(None))
+}
+
+/// `true` si el último intento falló hace menos de `PERSIST_RETRY` (todavía no toca reintentar).
+fn persist_retry_waiting() -> bool {
+    lk(&persist_retry_lock()).is_some_and(|t| t.elapsed() < PERSIST_RETRY)
+}
+
+fn note_persist_result(ok: bool) {
+    *lk(&persist_retry_lock()) = if ok { None } else { Some(Instant::now()) };
+}
+
+/// Escribe la sección oculta actual en el `.novel` del disco, SOLO el campo `ai_summaries`.
+/// Lee el archivo y reemplaza ese campo: no guarda el texto sin guardar del editor y no marca
+/// el proyecto como modificado. Si mientras tanto se abrió otro proyecto, no escribe nada.
+pub(super) fn persist_to_disk() -> bool {
+    let Some((path, generation)) = lk(&hub().project).clone() else {
+        return false;
+    };
+    if generation != ai_sidecar::generation() {
+        return false;
+    }
+    let snap = ai_sidecar::snapshot();
+    let result = crate::novel_format::patch_novel_ai_summaries(&path, snap.as_ref());
+    note_persist_result(result.is_ok());
+    match result {
+        Ok(()) => true,
+        Err(e) => {
+            eprintln!("[ai] No se pudo escribir los resúmenes en el .novel: {e}");
+            false
+        }
+    }
 }
 
 // ───────────────────────── lado de la interfaz ─────────────────────────
@@ -1041,6 +1128,7 @@ fn spawn(ctx: &Context, st: &AiState, jobs: Vec<Job>) -> Worker {
             .unwrap_or_else(Instant::now),
         ram_pct: 0,
         seen_gen: 0,
+        deferred: Vec::new(),
         last_state: WState::Idle,
         last_progress: (usize::MAX, usize::MAX),
     };
@@ -1125,11 +1213,13 @@ fn collect_items<'a>(view: &'a ViewSettings, doc: &'a Document) -> Vec<Item<'a>>
     out
 }
 
-/// Documentos de la historia con texto, de primero a último: lo que resume el worker.
-fn story_jobs(items: &[Item]) -> Vec<Job> {
+/// Documentos con texto, de primero a último: lo que resume el worker.
+/// Incluye la historia y los borradores (donde también se escribe la novela),
+/// además de las demás secciones con texto.
+fn doc_jobs(items: &[Item]) -> Vec<Job> {
     items
         .iter()
-        .filter(|i| i.r.section == ai_sidecar::SECTION_STORY && !i.text.trim().is_empty())
+        .filter(|i| !i.text.trim().is_empty())
         .map(|i| Job {
             r: i.r.clone(),
             text: i.text.to_owned(),
@@ -1137,10 +1227,10 @@ fn story_jobs(items: &[Item]) -> Vec<Job> {
         .collect()
 }
 
-fn story_hash(refs: &[DocRef]) -> u64 {
+fn docs_hash(refs: &[DocRef]) -> u64 {
     let mut s = String::new();
-    for r in refs.iter().filter(|r| r.section == ai_sidecar::SECTION_STORY) {
-        s.push_str(&format!("{}|{}|{};", r.pos, r.title, r.hash));
+    for r in refs {
+        s.push_str(&format!("{}|{}|{}|{};", r.section, r.pos, r.title, r.hash));
     }
     prompt::hash_text(&s)
 }
@@ -1195,6 +1285,7 @@ pub(super) fn tick(ctx: &Context, st: &mut AiState, view: &ViewSettings, doc: &m
     let path = match (st.settings.enabled, doc.path.clone()) {
         (true, Some(p)) => p,
         _ => {
+            set_project_file(None);
             if st.bg.worker.is_some() {
                 stop_worker(&mut st.bg, true);
                 set_progress_state(WState::Idle);
@@ -1223,6 +1314,7 @@ pub(super) fn tick(ctx: &Context, st: &mut AiState, view: &ViewSettings, doc: &m
         }
     }
     st.bg.path = Some(path.clone());
+    set_project_file(Some(path.clone()));
 
     let need_worker = want && st.bg.worker.is_none() && !st.bg.stopped;
     let due = file_changed
@@ -1235,7 +1327,7 @@ pub(super) fn tick(ctx: &Context, st: &mut AiState, view: &ViewSettings, doc: &m
         if st.bg.sidecar_gen != gen {
             // Proyecto recién abierto: si el .novel no trae resúmenes, se importa el archivo externo viejo.
             st.bg.sidecar_gen = gen;
-            migrate_legacy(&path, &story_jobs(&items));
+            migrate_legacy(&path, &doc_jobs(&items));
         }
         if ai_sidecar::write(|s| s.sync(&refs)) {
             ai_sidecar::mark_dirty();
@@ -1254,10 +1346,10 @@ pub(super) fn tick(ctx: &Context, st: &mut AiState, view: &ViewSettings, doc: &m
             reload_cache(st, &path);
         }
         if want {
-            let hsh = story_hash(&refs);
+            let hsh = docs_hash(&refs);
             if st.bg.worker.is_none() {
                 if !st.bg.stopped {
-                    st.bg.worker = Some(spawn(ctx, st, story_jobs(&items)));
+                    st.bg.worker = Some(spawn(ctx, st, doc_jobs(&items)));
                     st.bg.seen_hash = hsh;
                     st.bg.posted_hash = hsh;
                     st.bg.last_change = None;
@@ -1274,7 +1366,7 @@ pub(super) fn tick(ctx: &Context, st: &mut AiState, view: &ViewSettings, doc: &m
                 } else if let Some(t) = st.bg.last_change {
                     if t.elapsed() >= EDIT_DEBOUNCE {
                         if let Some(w) = st.bg.worker.as_ref() {
-                            w.post_jobs(story_jobs(&items));
+                            w.post_jobs(doc_jobs(&items));
                         }
                         st.bg.posted_hash = hsh;
                         st.bg.last_change = None;
@@ -1291,10 +1383,15 @@ pub(super) fn tick(ctx: &Context, st: &mut AiState, view: &ViewSettings, doc: &m
         st.bg.last_version = v;
         reload_cache(st, &path);
     }
-    // Los resúmenes nuevos viajan en el guardado normal del proyecto (autoguardado o Ctrl+S):
-    // se marca el proyecto como modificado y nunca se escribe el archivo desde aquí.
+    // Los resúmenes son metadatos: se escriben solos en el campo `ai_summaries` del .novel del
+    // disco (sin guardar el texto sin guardar del editor) y no marcan el proyecto como modificado.
+    // Si todavía no hay .novel en disco, el aviso queda pendiente hasta que el proyecto tenga
+    // archivo (además, todo guardado normal escribe la sección oculta: `build_project_data`).
     if ai_sidecar::take_dirty() {
-        doc.dirty = true;
+        if lk(&hub().project).is_none() || persist_retry_waiting() || !persist_to_disk() {
+            ai_sidecar::mark_dirty();
+            ctx.request_repaint_after(PERSIST_RETRY);
+        }
     }
 }
 
@@ -1446,6 +1543,7 @@ mod tests {
             last_ram: Instant::now(),
             ram_pct: 0,
             seen_gen: 0,
+            deferred: Vec::new(),
             last_state: WState::Idle,
             last_progress: (usize::MAX, usize::MAX),
         };
@@ -1459,7 +1557,7 @@ mod tests {
                     println!("[{:?}] guardado #{saves}", t0.elapsed());
                 }
                 Step::Idle => break,
-                Step::Failed(e) | Step::Blocked(e) => panic!("{e}"),
+                Step::Failed(e) => panic!("{e}"),
             }
         }
         println!("total {:?}, modelo {}", t0.elapsed(), run.model);
@@ -1496,6 +1594,7 @@ mod tests {
             last_ram: Instant::now(),
             ram_pct: 0,
             seen_gen: 0,
+            deferred: Vec::new(),
             last_state: WState::Idle,
             last_progress: (usize::MAX, usize::MAX),
         };
@@ -1504,7 +1603,7 @@ mod tests {
             match run.step(&jobs) {
                 Step::Again => println!("[{:?}] paso", t0.elapsed()),
                 Step::Idle => break,
-                Step::Failed(e) | Step::Blocked(e) => panic!("{e}"),
+                Step::Failed(e) => panic!("{e}"),
             }
         }
         let s = summary_store::load_for(&jobs[0].r).expect("resumen del proyecto");
@@ -1575,13 +1674,13 @@ mod project_tests {
     }
 
     #[test]
-    fn story_hash_changes_with_any_chapter_text_or_order() {
+    fn docs_hash_changes_with_any_document_text_or_order() {
         let a = [job(0, "A", "uno").r, job(1, "B", "dos").r];
         let b = [job(0, "A", "uno").r, job(1, "B", "dos!").r];
         let c = [job(0, "B", "dos").r, job(1, "A", "uno").r];
-        assert_eq!(story_hash(&a), story_hash(&a));
-        assert_ne!(story_hash(&a), story_hash(&b));
-        assert_ne!(story_hash(&a), story_hash(&c));
+        assert_eq!(docs_hash(&a), docs_hash(&a));
+        assert_ne!(docs_hash(&a), docs_hash(&b));
+        assert_ne!(docs_hash(&a), docs_hash(&c));
     }
 
     #[test]
