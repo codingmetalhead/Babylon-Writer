@@ -1747,6 +1747,7 @@ fn content(
                         let mods = ui.input(|i| i.modifiers);
                         view.selection.click(trash_cat, idx, mods, None);
                     }
+                    state.frame_blocks.push(rect);
                     resp.context_menu(|ui| {
                         // Clic derecho sobre un ítem fuera de la selección: pasa a ser la selección.
                         if !view.selection.contains(trash_cat, idx) {
@@ -1767,21 +1768,21 @@ fn content(
                 ui.add_space(4.0);
                 ui.horizontal_wrapped(|ui| {
                     let has_sel = view.selection.owns(trash_cat);
-                    if ui
-                        .add_enabled(has_sel, egui::Button::new(tr.wb_restore))
-                        .clicked()
-                    {
+                    let restore_btn = ui.add_enabled(has_sel, egui::Button::new(tr.wb_restore));
+                    if restore_btn.clicked() {
                         restore_sel = true;
                     }
-                    if ui
-                        .add_enabled(has_sel, egui::Button::new(tr.wb_delete))
-                        .clicked()
-                    {
+                    let delete_btn = ui.add_enabled(has_sel, egui::Button::new(tr.wb_delete));
+                    if delete_btn.clicked() {
                         purge_sel = true;
                     }
-                    if ui.button(tr.wb_empty_trash).clicked() {
+                    let empty_btn = ui.button(tr.wb_empty_trash);
+                    if empty_btn.clicked() {
                         empty_all = true;
                     }
+                    state.frame_blocks.push(restore_btn.rect);
+                    state.frame_blocks.push(delete_btn.rect);
+                    state.frame_blocks.push(empty_btn.rect);
                 });
             });
         });
