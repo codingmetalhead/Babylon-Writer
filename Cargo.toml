@@ -1,6 +1,6 @@
 [package]
 name = "babylon"
-version = "0.3.0"
+version = "1.0.0-alpha"
 edition = "2021"
 description = "Editor de novelas ligeras y worldbuilding"
 license = "MIT"
@@ -17,9 +17,12 @@ image = { version = "0.25", default-features = false, features = ["png", "ico", 
 egui-remixicon = { version = "0.31.1", default-features = false }
 
 [features]
-default = []
+# Asistente de escritura (Ollama local). Para quitarlo: ver REMOVE_AI.md.
+default = ["ai-assistant"]
 # Build de pruebas (Babylon Dev). Separa nombre, datos, exe e instalador.
 dev-channel = []
+# Chat de ayuda a la escritura. Todo su código está en src/ai/.
+ai-assistant = []
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 rfd = "0.15"
