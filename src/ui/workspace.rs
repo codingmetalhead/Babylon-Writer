@@ -25,6 +25,8 @@ struct WorkspaceState {
     renaming_shelf: Option<(WorkbenchSection, String)>,
     shelf_buf: String,
     focus_shelf_input: bool,
+    /// Archivos que se están arrastrando hacia una estantería.
+    drag_source: Option<(WorkbenchSection, Vec<usize>)>,
 }
 
 fn save_current_into_view(doc: &Document, view: &mut ViewSettings) {
@@ -585,7 +587,8 @@ fn item_row(
         }
 
         let row_w = ui.available_width().max(60.0);
-        let (rect, resp) = ui.allocate_exact_size(egui::vec2(row_w, 22.0), Sense::click());
+        let (rect, resp) =
+            ui.allocate_exact_size(egui::vec2(row_w, 22.0), Sense::click_and_drag());
         if highlighted || resp.hovered() {
             ui.painter().rect_filled(rect, 4.0, color(theme.active));
         }
@@ -632,6 +635,22 @@ fn item_row(
             state.renaming_target = Some(target);
             state.focus_rename_input = true;
             state.rename_buf = item_title(view, section, idx);
+        }
+        if resp.drag_started() {
+            // Arrastrar un archivo (o toda la selección) hacia una estantería.
+            let items = if view.selection.owns(cat) && view.selection.contains(cat, idx) {
+                view.selection.indices(cat)
+            } else {
+                view.selection.click(cat, idx, egui::Modifiers::NONE, None);
+                if section == WorkbenchSection::Resources {
+                    view.selected_resource = Some(idx);
+                }
+                vec![idx]
+            };
+            state.drag_source = Some((section, items));
+        }
+        if resp.dragged() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
         }
         resp.context_menu(|ui| {
             // Clic derecho sobre un ítem fuera de la selección: pasa a ser la selección.
@@ -757,7 +776,7 @@ fn shelf_row(
         egui::FontId::proportional(10.5),
         muted.gamma_multiply(0.8),
     );
-    if resp.clicked() {
+    if resp.clicked() && state.drag_source.is_none() {
         toggle_shelf_collapsed(state, section, name);
     }
     if resp.hovered() {
@@ -879,6 +898,22 @@ fn item_list(
                     }
                 }
                 if let Some(h) = header {
+                    // Soltar un archivo arrastrado sobre la estantería.
+                    let pointer_over = ui.rect_contains_pointer(h);
+                    let released = ui.input(|i| i.pointer.any_released());
+                    if pointer_over && released {
+                        if let Some((from_section, items)) = state.drag_source.take() {
+                            if from_section == section {
+                                for i in items {
+                                    view.set_item_shelf(section, i, Some(name.clone()));
+                                }
+                                doc.dirty = true;
+                                if shelf_is_collapsed(state, section, &name) {
+                                    toggle_shelf_collapsed(state, section, &name);
+                                }
+                            }
+                        }
+                    }
                     shelf_groups.push((h, rows));
                 }
             }
@@ -992,6 +1027,42 @@ fn item_list(
             }
         }
     }
+
+    // Fantasma junto al puntero mientras se arrastra un archivo.
+    if let Some((drag_section, items)) = &state.drag_source {
+        if *drag_section == section {
+            if let (Some(&first), Some(pos)) =
+                (items.first(), ui.input(|i| i.pointer.interact_pos()))
+            {
+                let text = format!("{} {}", icon, item_label(view, section, first));
+                let galley = ui.painter().layout_no_wrap(
+                    text,
+                    egui::FontId::proportional(12.5),
+                    color(theme.text),
+                );
+                let pad = egui::vec2(10.0, 6.0);
+                let rect = egui::Rect::from_min_size(
+                    pos + egui::vec2(14.0, 10.0),
+                    galley.size() + pad * 2.0,
+                );
+                let painter = ui.ctx().layer_painter(egui::LayerId::new(
+                    egui::Order::Tooltip,
+                    Id::new("wb_drag_ghost"),
+                ));
+                painter.rect_filled(rect, 5.0, color(theme.panel));
+                painter.rect_stroke(
+                    rect,
+                    5.0,
+                    Stroke::new(1.0_f32, color(theme.accent)),
+                    egui::StrokeKind::Inside,
+                );
+                painter.galley(rect.min + pad, galley, color(theme.text));
+            }
+        }
+    }
+    if ui.input(|i| i.pointer.any_released()) {
+        state.drag_source = None;
+    }
 }
 
 
@@ -1037,6 +1108,25 @@ fn content(
             has_items,
             &mut state.collapsed[section.idx()],
         );
+        // Soltar sobre la cabecera de la categoría = sacarlo de la estantería.
+        let header_bar = egui::Rect::from_min_max(
+            egui::pos2(ui.max_rect().left(), header.rect.top() - 2.0),
+            egui::pos2(ui.max_rect().right(), header.rect.bottom() + 2.0),
+        );
+        if state
+            .drag_source
+            .as_ref()
+            .is_some_and(|(s, _)| *s == section)
+            && ui.rect_contains_pointer(header_bar)
+            && ui.input(|i| i.pointer.any_released())
+        {
+            if let Some((_, items)) = state.drag_source.take() {
+                for i in items {
+                    view.set_item_shelf(section, i, None);
+                }
+                doc.dirty = true;
+            }
+        }
         if section == WorkbenchSection::Worldbuilding {
             header.context_menu(|ui| {
                 if ui
