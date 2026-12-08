@@ -743,8 +743,23 @@ fn shelf_row(
         egui::vec2(ui.available_width().max(60.0), 20.0),
         Sense::click(),
     );
-    if resp.hovered() {
+    let drag_over = state
+        .drag_source
+        .as_ref()
+        .is_some_and(|(s, _)| *s == section)
+        && ui
+            .input(|i| i.pointer.interact_pos())
+            .is_some_and(|p| rect.contains(p));
+    if resp.hovered() || drag_over {
         ui.painter().rect_filled(rect, 4.0, color(theme.active));
+    }
+    if drag_over {
+        ui.painter().rect_stroke(
+            rect,
+            4.0,
+            Stroke::new(1.0_f32, color(theme.accent)),
+            egui::StrokeKind::Inside,
+        );
     }
     let c = egui::pos2(rect.left() + 9.0, rect.center().y);
     let pts = if collapsed {
@@ -899,7 +914,9 @@ fn item_list(
                 }
                 if let Some(h) = header {
                     // Soltar un archivo arrastrado sobre la estantería.
-                    let pointer_over = ui.rect_contains_pointer(h);
+                    let pointer_over = ui
+                        .input(|i| i.pointer.interact_pos())
+                        .is_some_and(|p| h.contains(p));
                     let released = ui.input(|i| i.pointer.any_released());
                     if pointer_over && released {
                         if let Some((from_section, items)) = state.drag_source.take() {
@@ -1040,9 +1057,9 @@ fn item_list(
                     egui::FontId::proportional(12.5),
                     color(theme.text),
                 );
-                let pad = egui::vec2(10.0, 6.0);
+                let pad = egui::vec2(6.0, 3.0);
                 let rect = egui::Rect::from_min_size(
-                    pos + egui::vec2(14.0, 10.0),
+                    pos + egui::vec2(4.0, 4.0),
                     galley.size() + pad * 2.0,
                 );
                 let painter = ui.ctx().layer_painter(egui::LayerId::new(
@@ -1059,9 +1076,6 @@ fn item_list(
                 painter.galley(rect.min + pad, galley, color(theme.text));
             }
         }
-    }
-    if ui.input(|i| i.pointer.any_released()) {
-        state.drag_source = None;
     }
 }
 
@@ -1117,7 +1131,9 @@ fn content(
             .drag_source
             .as_ref()
             .is_some_and(|(s, _)| *s == section)
-            && ui.rect_contains_pointer(header_bar)
+            && ui
+                .input(|i| i.pointer.interact_pos())
+                .is_some_and(|p| header_bar.contains(p))
             && ui.input(|i| i.pointer.any_released())
         {
             if let Some((_, items)) = state.drag_source.take() {
@@ -1191,6 +1207,12 @@ fn content(
                 map_list(ui, doc, view, state, header_y, spine_x + 11.0);
             }
         }
+    }
+
+    // Al soltar en cualquier lado se termina el arrastre (las estanterías ya
+    // tuvieron su oportunidad de recibirlo mientras se dibujaban).
+    if ui.input(|i| i.pointer.any_released()) {
+        state.drag_source = None;
     }
 
     // --- 5. TRASH ---
