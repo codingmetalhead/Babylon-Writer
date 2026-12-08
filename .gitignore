@@ -59,3 +59,10 @@ installer_language.txt
 .DS_Store
 Thumbs.db
 *.bak*
+
+# Copias de seguridad y archivos temporales de desarrollo
+/_bak/
+/_tmp/
+/_tmp_*/
+/target-grid/
+/src/ai/px_t.py
