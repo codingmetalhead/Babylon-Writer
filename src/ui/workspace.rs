@@ -20,6 +20,26 @@ enum DragSource {
     },
 }
 
+/// Opción del menú "+" de una categoría.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum AddChoice {
+    File,
+    Shelf,
+    Map,
+    Resource,
+}
+
+impl AddChoice {
+    fn icon(self) -> &'static str {
+        match self {
+            Self::File => egui_remixicon::icons::FILE_TEXT_LINE,
+            Self::Shelf => egui_remixicon::icons::ARCHIVE_DRAWER_LINE,
+            Self::Map => egui_remixicon::icons::MAP_2_LINE,
+            Self::Resource => egui_remixicon::icons::FILE_ADD_LINE,
+        }
+    }
+}
+
 /// Caja de selección que se está arrastrando desde un espacio vacío.
 #[derive(Clone)]
 struct Marquee {
@@ -486,12 +506,12 @@ fn section_header(
     ui: &mut egui::Ui,
     text: &str,
     muted: egui::Color32,
-    with_plus: bool,
+    add_items: Option<&[(AddChoice, &'static str)]>,
     collapsible: bool,
     collapsed: &mut bool,
-) -> (f32, bool, egui::Response) {
+) -> (f32, Option<AddChoice>, egui::Response) {
     let mut center_y = 0.0;
-    let mut plus = false;
+    let mut choice = None;
     let mut label_resp = None;
     ui.horizontal(|ui| {
         ui.add_space(18.0);
@@ -529,20 +549,44 @@ fn section_header(
                 ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
             }
         }
-        if with_plus {
-            let btn = ui.add_sized(
-                [18.0, 18.0],
-                egui::Button::new(egui::RichText::new("+").size(13.0).strong()).frame(false),
+        if let Some(items) = add_items {
+            let btn = ui.menu_button(
+                egui::RichText::new("+").size(13.0).strong(),
+                |ui| {
+                    for (item, label) in items {
+                        if ui.button(format!("{} {}", item.icon(), label)).clicked() {
+                            choice = Some(*item);
+                            ui.close_menu();
+                        }
+                    }
+                },
             );
-            if btn.clicked() {
-                plus = true;
-            }
-            if btn.hovered() {
+            if btn.response.hovered() {
                 ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
             }
         }
     });
-    (center_y, plus, label_resp.expect("cabecera"))
+    (center_y, choice, label_resp.expect("cabecera"))
+}
+
+/// Opciones del menú "+" según la categoría.
+fn add_choices_for(section: WorkbenchSection, lang: Language) -> Vec<(AddChoice, &'static str)> {
+    let tr = lang.tr();
+    let mut items = Vec::new();
+    match section {
+        WorkbenchSection::Worldbuilding => {
+            items.push((AddChoice::File, t3(lang, "Entrada", "Entry", "Entrada")));
+            items.push((AddChoice::Map, tr.wb_add_map));
+        }
+        WorkbenchSection::Resources => {
+            items.push((AddChoice::Resource, tr.wb_add_resource));
+        }
+        _ => {
+            items.push((AddChoice::File, tr.wb_add_file));
+        }
+    }
+    items.push((AddChoice::Shelf, tr.wb_add_shelf));
+    items
 }
 
 fn shelf_is_collapsed(state: &WorkspaceState, section: WorkbenchSection, name: &str) -> bool {
@@ -1564,11 +1608,12 @@ fn content(
         let name = view.language.tower_section_name(section);
         let has_items = item_count(view, section) > 0
             || (section == WorkbenchSection::Worldbuilding && !view.cartography.maps.is_empty());
-        let (header_y, plus, header) = section_header(
+        let add_items = add_choices_for(section, view.language);
+        let (header_y, add_choice, header) = section_header(
             ui,
             &format!("{} {}", section.icon(), name),
             muted,
-            true,
+            Some(&add_items),
             has_items,
             &mut state.collapsed[section.idx()],
         );
@@ -1627,15 +1672,28 @@ fn content(
                 }
             });
         }
-        if plus {
-            match section {
-                WorkbenchSection::Story => actions.new_chapter = true,
-                WorkbenchSection::Characters => actions.new_character_sheet = true,
-                WorkbenchSection::Worldbuilding => actions.new_world_entry = true,
-                WorkbenchSection::Drafts
-                | WorkbenchSection::Outline
-                | WorkbenchSection::Notes => actions.new_entry = Some(section),
-                WorkbenchSection::Resources => {
+        if let Some(choice) = add_choice {
+            match choice {
+                AddChoice::File => match section {
+                    WorkbenchSection::Story => actions.new_chapter = true,
+                    WorkbenchSection::Characters => actions.new_character_sheet = true,
+                    WorkbenchSection::Worldbuilding => actions.new_world_entry = true,
+                    WorkbenchSection::Drafts
+                    | WorkbenchSection::Outline
+                    | WorkbenchSection::Notes => actions.new_entry = Some(section),
+                    WorkbenchSection::Resources => {}
+                },
+                AddChoice::Shelf => {
+                    state.new_shelf = Some(section);
+                    state.shelf_buf.clear();
+                    state.focus_shelf_input = true;
+                }
+                AddChoice::Map => {
+                    view.view_mode = ViewMode::Cartography;
+                    view.cartography
+                        .open_new_map_dialog(t3(view.language, "Mapa", "Map", "Mapa"));
+                }
+                AddChoice::Resource => {
                     #[cfg(not(target_arch = "wasm32"))]
                     if let Some(files) = rfd::FileDialog::new().pick_files() {
                         for file in files {
@@ -1683,7 +1741,7 @@ fn content(
         ui,
         &format!("{} {}", egui_remixicon::icons::DELETE_BIN_LINE, tr.wb_trash),
         muted,
-        false,
+        None,
         !view.trash.is_empty(),
         &mut state.collapsed[7],
     );
