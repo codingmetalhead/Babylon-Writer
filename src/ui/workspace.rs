@@ -1671,9 +1671,6 @@ fn content(
         }
     }
 
-    // Caja de selección desde una zona vacía del explorador.
-    handle_marquee(ui, view, state);
-
     // Al soltar en cualquier lado se termina el arrastre (las estanterías ya
     // tuvieron su oportunidad de recibirlo mientras se dibujaban).
     if ui.input(|i| i.pointer.any_released()) {
@@ -1887,6 +1884,10 @@ fn content(
             }
         }
     }
+
+    // Caja de selección: al final, cuando ya se conocen todas las filas y botones
+    // del explorador (incluida la papelera).
+    handle_marquee(ui, view, state);
 
     switch_to
 }
