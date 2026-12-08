@@ -1344,6 +1344,8 @@ pub(super) fn tick(ctx: &Context, st: &mut AiState, view: &ViewSettings, doc: &m
         if file_changed || active_id != st.bg.active_id {
             st.bg.active_id = active_id;
             reload_cache(st, &path);
+            // La ventana de resumen (si está abierta) debe mostrar el del documento nuevo.
+            ctx.request_repaint();
         }
         if want {
             let hsh = docs_hash(&refs);
@@ -1382,6 +1384,7 @@ pub(super) fn tick(ctx: &Context, st: &mut AiState, view: &ViewSettings, doc: &m
     if v != st.bg.last_version {
         st.bg.last_version = v;
         reload_cache(st, &path);
+        ctx.request_repaint();
     }
     // Los resúmenes son metadatos: se escriben solos en el campo `ai_summaries` del .novel del
     // disco (sin guardar el texto sin guardar del editor) y no marcan el proyecto como modificado.

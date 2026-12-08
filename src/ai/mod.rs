@@ -375,6 +375,10 @@ struct AiState {
     summary_open: bool,
     summary_edit: String,
     summary_edit_deep: String,
+    /// Documento al que pertenecen los textos editables de la ventana de resumen.
+    summary_edit_doc: Option<(WorkbenchSection, usize)>,
+    /// Copia del resumen cargado en los textos editables (para detectar cambios del worker sin pisar ediciones).
+    summary_edit_src: (String, String),
     summary_tab_deep: bool,
     summary_regen_confirm: bool,
     /// Estado del resumen en segundo plano (lado de la interfaz).
@@ -425,6 +429,8 @@ impl AiState {
             summary_open: false,
             summary_edit: String::new(),
             summary_edit_deep: String::new(),
+            summary_edit_doc: None,
+            summary_edit_src: (String::new(), String::new()),
             summary_tab_deep: false,
             summary_regen_confirm: false,
             bg: background::Ui::default(),

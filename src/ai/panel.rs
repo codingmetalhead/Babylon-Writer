@@ -5,7 +5,12 @@ use super::{
     apply_clicked, redo_last, undo_last, AiState, ChangeKind, ModelsState, Role, Scope, NEED_FILE,
     REQUEST_TIMEOUT_SECS,
 };
-use crate::{document::Document, settings::ViewSettings, theme::color, ui::editor};
+use crate::{
+    document::Document,
+    settings::{ViewSettings, WorkbenchSection},
+    theme::color,
+    ui::editor,
+};
 use eframe::egui::{
     self,
     text::{LayoutJob, TextFormat},
@@ -606,25 +611,22 @@ pub fn show(ctx: &Context, view: &mut ViewSettings, doc: &mut Document) {
                 });
         });
 
-    summary_window(ctx, st, &mut act, streaming, muted);
+    let summary_doc = view.active_section.zip(view.active_index);
     if act.summary_toggle {
         st.summary_open = !st.summary_open;
         if st.summary_open {
-            st.summary_edit = st
-                .summary
-                .as_ref()
-                .map(|c| c.chapter_summary.clone())
-                .unwrap_or_default();
-            st.summary_edit_deep = st
-                .summary
-                .as_ref()
-                .map(|c| c.deep.clone())
-                .unwrap_or_default();
+            load_summary_edits(st, summary_doc);
             st.summary_regen_confirm = false;
         }
     }
+    if st.summary_open {
+        sync_summary_edits(st, summary_doc);
+    }
+    summary_window(ctx, st, &mut act, streaming, muted);
     if act.summary_save {
         super::save_user_summary(st);
+        // Lo guardado pasa a ser la referencia: los avances del worker no pisan la ventana.
+        st.summary_edit_src = (st.summary_edit.clone(), st.summary_edit_deep.clone());
     }
     if act.bg_pause {
         super::background::toggle_pause();
@@ -644,6 +646,7 @@ pub fn show(ctx: &Context, view: &mut ViewSettings, doc: &mut Document) {
         super::regenerate_summary(ctx, st, view, doc);
         st.summary_edit.clear();
         st.summary_edit_deep.clear();
+        st.summary_edit_src = (String::new(), String::new());
     }
     if let Some(i) = act.view_diff {
         st.diff_open = Some(i);
@@ -791,6 +794,35 @@ fn diff_job(d: &prompt::Diff, muted: Color32, width: f32) -> LayoutJob {
         job.append(&d.after, 0.0, plain(muted));
     }
     job
+}
+
+/// Carga en los textos editables el resumen del documento abierto.
+fn load_summary_edits(st: &mut AiState, doc: Option<(WorkbenchSection, usize)>) {
+    let (short, deep) = st
+        .summary
+        .as_ref()
+        .map(|c| (c.chapter_summary.clone(), c.deep.clone()))
+        .unwrap_or_default();
+    st.summary_edit = short.clone();
+    st.summary_edit_deep = deep.clone();
+    st.summary_edit_src = (short, deep);
+    st.summary_edit_doc = doc;
+}
+
+/// Con la ventana abierta: si cambió el documento (o el worker terminó/actualizó
+/// el resumen) se recargan los textos, salvo que el autor los haya modificado
+/// a mano y todavía no los haya guardado.
+fn sync_summary_edits(st: &mut AiState, doc: Option<(WorkbenchSection, usize)>) {
+    let current = st
+        .summary
+        .as_ref()
+        .map(|c| (c.chapter_summary.clone(), c.deep.clone()))
+        .unwrap_or_default();
+    let untouched =
+        st.summary_edit == st.summary_edit_src.0 && st.summary_edit_deep == st.summary_edit_src.1;
+    if st.summary_edit_doc != doc || (untouched && current != st.summary_edit_src) {
+        load_summary_edits(st, doc);
+    }
 }
 
 /// Ventana del resumen: texto editable + evidencia (cada punto con su cita). No toca el documento.
