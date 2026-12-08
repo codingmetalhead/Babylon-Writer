@@ -28,6 +28,9 @@ pub struct NovelProjectData {
     pub outline: Vec<WorkbenchEntry>,
     #[serde(default)]
     pub notes: Vec<WorkbenchEntry>,
+    /// Estanterías por categoría (incluye las vacías), para ordenar los ítems.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub shelves: std::collections::BTreeMap<WorkbenchSection, Vec<String>>,
     /// Categorías visibles del workbench, en orden.
     #[serde(default = "legacy_categories")]
     pub categories: Vec<WorkbenchSection>,
@@ -387,6 +390,7 @@ mod tests {
             drafts: Vec::new(),
             outline: Vec::new(),
             notes: Vec::new(),
+            shelves: std::collections::BTreeMap::new(),
             categories: legacy_categories(),
             sticky_notes: Vec::new(),
             resources: Vec::new(),
@@ -405,6 +409,26 @@ mod tests {
             active_index: Some(0),
             ai_summaries: None,
         }
+    }
+
+    #[test]
+    fn shelves_roundtrip_with_their_items() {
+        let mut d = sample();
+        d.shelves
+            .insert(WorkbenchSection::Characters, vec!["Principal".into(), "Secundarios".into()]);
+        d.characters.push(crate::settings::WorkbenchEntry::new(
+            1,
+            "Personaje",
+            "Ana".into(),
+            String::new(),
+        ));
+        d.characters[0].shelf = Some("Principal".into());
+        let back = decode_novel_bytes(&encode_novel_bytes(&d).unwrap()).unwrap();
+        assert_eq!(
+            back.shelves.get(&WorkbenchSection::Characters).unwrap(),
+            &vec!["Principal".to_string(), "Secundarios".to_string()]
+        );
+        assert_eq!(back.characters[0].shelf.as_deref(), Some("Principal"));
     }
 
     #[test]

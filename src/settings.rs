@@ -2,7 +2,7 @@ use crate::{i18n::Language, theme::{FramePace, Palette}};
 use egui_remixicon::icons;
 use eframe::egui::{pos2, vec2, Color32, FontFamily, FontId, Modifiers, Pos2, Vec2};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 /// Píxeles por milímetro a zoom 100 % (96 dpi).
@@ -186,6 +186,9 @@ pub struct ResourceItem {
     pub title: String,
     pub file_name: String,
     pub is_image: bool,
+    /// Estantería dentro de la categoría. `None` = a la vista.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shelf: Option<String>,
 }
 
 impl ResourceItem {
@@ -194,6 +197,7 @@ impl ResourceItem {
             title,
             file_name,
             is_image,
+            shelf: None,
         }
     }
 
@@ -284,6 +288,9 @@ pub struct ChapterItem {
     /// Formato propio del archivo. `None` hereda el formato del proyecto.
     #[serde(default)]
     pub format: Option<PageFormat>,
+    /// Estantería dentro de la categoría. `None` = a la vista, sin estantería.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shelf: Option<String>,
 }
 
 impl ChapterItem {
@@ -295,6 +302,7 @@ impl ChapterItem {
             text,
             kind: ChapterKind::Chapter,
             format: None,
+            shelf: None,
         }
     }
 
@@ -305,6 +313,7 @@ impl ChapterItem {
             text,
             kind,
             format: None,
+            shelf: None,
         }
     }
 
@@ -341,6 +350,9 @@ pub struct WorkbenchEntry {
     /// Formato propio del archivo. `None` hereda el formato del proyecto.
     #[serde(default)]
     pub format: Option<PageFormat>,
+    /// Estantería dentro de la categoría. `None` = a la vista, sin estantería.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shelf: Option<String>,
 }
 
 impl WorkbenchEntry {
@@ -351,6 +363,7 @@ impl WorkbenchEntry {
             title,
             text,
             format: None,
+            shelf: None,
         }
     }
 
@@ -931,6 +944,8 @@ pub struct WorkbenchSnapshot {
     drafts: Vec<WorkbenchEntry>,
     outline: Vec<WorkbenchEntry>,
     notes: Vec<WorkbenchEntry>,
+    /// Estanterías por categoría (incluye las vacías), en orden.
+    shelves: BTreeMap<WorkbenchSection, Vec<String>>,
     categories: Vec<WorkbenchSection>,
     sticky_notes: Vec<StickyNote>,
     resources: Vec<ResourceItem>,
@@ -987,6 +1002,9 @@ pub struct ViewSettings {
     pub drafts: Vec<WorkbenchEntry>,
     pub outline: Vec<WorkbenchEntry>,
     pub notes: Vec<WorkbenchEntry>,
+    /// Estanterías por categoría (incluye las vacías), en orden. Los ítems
+    /// guardan a cuál pertenecen; esto solo conserva nombres y orden.
+    pub shelves: BTreeMap<WorkbenchSection, Vec<String>>,
     /// Categorías visibles en el workbench, en su orden. La papelera siempre se muestra.
     pub categories: Vec<WorkbenchSection>,
     /// Notas adhesivas 3D ancladas a las hojas.
@@ -1077,6 +1095,7 @@ impl ViewSettings {
             drafts: Vec::new(),
             outline: Vec::new(),
             notes: Vec::new(),
+            shelves: BTreeMap::new(),
             categories: legacy_categories(),
             sticky_notes: Vec::new(),
             show_notes: false,
@@ -1130,6 +1149,7 @@ impl ViewSettings {
             drafts: self.drafts.clone(),
             outline: self.outline.clone(),
             notes: self.notes.clone(),
+            shelves: self.shelves.clone(),
             categories: self.categories.clone(),
             sticky_notes: self.sticky_notes.clone(),
             resources: self.resources.clone(),
@@ -1197,6 +1217,7 @@ impl ViewSettings {
         self.drafts = snapshot.drafts;
         self.outline = snapshot.outline;
         self.notes = snapshot.notes;
+        self.shelves = snapshot.shelves;
         self.categories = snapshot.categories;
         self.sticky_notes = snapshot.sticky_notes;
         self.resources = snapshot.resources;
@@ -1285,6 +1306,18 @@ impl ViewSettings {
     }
 
     /// Entrada de texto mutable de una categoría `WorkbenchEntry`, si existe.
+    /// Ítem de una categoría de texto, sin modificarlo.
+    pub fn entry(&self, section: WorkbenchSection, idx: usize) -> Option<&WorkbenchEntry> {
+        match section {
+            WorkbenchSection::Characters => self.characters.get(idx),
+            WorkbenchSection::Worldbuilding => self.worldbuilding.get(idx),
+            WorkbenchSection::Drafts => self.drafts.get(idx),
+            WorkbenchSection::Outline => self.outline.get(idx),
+            WorkbenchSection::Notes => self.notes.get(idx),
+            WorkbenchSection::Story | WorkbenchSection::Resources => None,
+        }
+    }
+
     pub fn entry_mut(
         &mut self,
         section: WorkbenchSection,
@@ -1310,6 +1343,109 @@ impl ViewSettings {
             WorkbenchSection::Outline => self.outline.len(),
             WorkbenchSection::Notes => self.notes.len(),
             WorkbenchSection::Resources => self.resources.len(),
+        }
+    }
+
+    /// Estanterías declaradas de una categoría, en orden.
+    pub fn shelf_names(&self, section: WorkbenchSection) -> &[String] {
+        self.shelves
+            .get(&section)
+            .map(Vec::as_slice)
+            .unwrap_or(&[])
+    }
+
+    /// Estantería a la que pertenece un ítem (`None` = a la vista).
+    pub fn item_shelf(&self, section: WorkbenchSection, idx: usize) -> Option<String> {
+        let shelf = match section {
+            WorkbenchSection::Story => self.chapters.get(idx).and_then(|e| e.shelf.clone()),
+            WorkbenchSection::Resources => self.resources.get(idx).and_then(|e| e.shelf.clone()),
+            _ => self.entry(section, idx).and_then(|e| e.shelf.clone()),
+        };
+        shelf.filter(|s| !s.trim().is_empty())
+    }
+
+    /// Asigna (o quita, con `None`) la estantería de un ítem.
+    pub fn set_item_shelf(
+        &mut self,
+        section: WorkbenchSection,
+        idx: usize,
+        shelf: Option<String>,
+    ) {
+        let clean = shelf
+            .map(|s| s.trim().to_owned())
+            .filter(|s| !s.is_empty());
+        match section {
+            WorkbenchSection::Story => {
+                if let Some(e) = self.chapters.get_mut(idx) {
+                    e.shelf = clean;
+                }
+            }
+            WorkbenchSection::Resources => {
+                if let Some(e) = self.resources.get_mut(idx) {
+                    e.shelf = clean;
+                }
+            }
+            _ => {
+                if let Some(e) = self.entry_mut(section, idx) {
+                    e.shelf = clean;
+                }
+            }
+        }
+    }
+
+    /// Crea una estantería si el nombre no existe y devuelve su nombre final.
+    pub fn add_shelf(&mut self, section: WorkbenchSection, name: &str) -> String {
+        let clean = name.trim();
+        if clean.is_empty() {
+            return String::new();
+        }
+        let list = self.shelves.entry(section).or_default();
+        if let Some(existing) = list.iter().find(|s| s.eq_ignore_ascii_case(clean)) {
+            return existing.clone();
+        }
+        list.push(clean.to_owned());
+        clean.to_owned()
+    }
+
+    /// Renombra una estantería y todos sus ítems. Devuelve el nombre final.
+    pub fn rename_shelf(&mut self, section: WorkbenchSection, old: &str, new: &str) -> String {
+        let clean = new.trim();
+        if clean.is_empty() {
+            return old.to_owned();
+        }
+        let final_name = {
+            let list = self.shelves.entry(section).or_default();
+            if let Some(existing) = list
+                .iter()
+                .find(|s| s.eq_ignore_ascii_case(clean) && s.as_str() != old)
+            {
+                existing.clone()
+            } else {
+                if let Some(slot) = list.iter_mut().find(|s| s.as_str() == old) {
+                    *slot = clean.to_owned();
+                } else {
+                    list.push(clean.to_owned());
+                }
+                clean.to_owned()
+            }
+        };
+        for idx in 0..self.section_len(section) {
+            if self.item_shelf(section, idx).as_deref() == Some(old) {
+                self.set_item_shelf(section, idx, Some(final_name.clone()));
+            }
+        }
+        final_name
+    }
+
+    /// Elimina una estantería: sus ítems vuelven a la vista, sin borrarse.
+    pub fn remove_shelf(&mut self, section: WorkbenchSection, name: &str) {
+        if let Some(list) = self.shelves.get_mut(&section) {
+            list.retain(|s| s != name);
+        }
+        for idx in 0..self.section_len(section) {
+            if self.item_shelf(section, idx).as_deref() == Some(name) {
+                self.set_item_shelf(section, idx, None);
+            }
         }
     }
 

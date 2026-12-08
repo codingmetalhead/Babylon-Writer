@@ -441,6 +441,7 @@ impl NovelEditor {
             drafts: self.view.drafts.clone(),
             outline: self.view.outline.clone(),
             notes: self.view.notes.clone(),
+            shelves: self.view.shelves.clone(),
             categories: self.view.categories.clone(),
             sticky_notes: self.view.sticky_notes.clone(),
             resources: self.view.resources.clone(),
@@ -470,6 +471,7 @@ impl NovelEditor {
         self.view.drafts = data.drafts;
         self.view.outline = data.outline;
         self.view.notes = data.notes;
+        self.view.shelves = data.shelves;
         // Todas las categorías están siempre visibles; el contenido de cada
         // una depende de la plantilla y de lo que se agregue luego.
         self.view.categories = crate::settings::default_categories();
@@ -1289,6 +1291,7 @@ impl NovelEditor {
         self.view.drafts.clear();
         self.view.outline.clear();
         self.view.notes.clear();
+        self.view.shelves.clear();
         self.view.categories = crate::settings::default_categories();
         self.view.sticky_notes.clear();
         self.view.resources.clear();

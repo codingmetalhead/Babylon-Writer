@@ -17,6 +17,14 @@ struct WorkspaceState {
     rename_buf: String,
     /// Secciones plegadas por índice de `WorkbenchSection::idx`; el 7 es la papelera.
     collapsed: [bool; 8],
+    /// Estanterías plegadas, por categoría y nombre.
+    collapsed_shelves: Vec<(WorkbenchSection, String)>,
+    /// Categoría donde se está escribiendo el nombre de una estantería nueva.
+    new_shelf: Option<WorkbenchSection>,
+    /// Estantería que se está renombrando.
+    renaming_shelf: Option<(WorkbenchSection, String)>,
+    shelf_buf: String,
+    focus_shelf_input: bool,
 }
 
 fn save_current_into_view(doc: &Document, view: &mut ViewSettings) {
@@ -502,6 +510,275 @@ fn section_header(
     (center_y, plus, label_resp.expect("cabecera"))
 }
 
+fn shelf_is_collapsed(state: &WorkspaceState, section: WorkbenchSection, name: &str) -> bool {
+    state
+        .collapsed_shelves
+        .iter()
+        .any(|(s, n)| *s == section && n == name)
+}
+
+fn toggle_shelf_collapsed(state: &mut WorkspaceState, section: WorkbenchSection, name: &str) {
+    if let Some(pos) = state
+        .collapsed_shelves
+        .iter()
+        .position(|(s, n)| *s == section && n == name)
+    {
+        state.collapsed_shelves.remove(pos);
+    } else {
+        state.collapsed_shelves.push((section, name.to_owned()));
+    }
+}
+
+/// Fila de un objeto del workbench. Devuelve el rectángulo dibujado (o `None`
+/// si se está renombrando en línea).
+#[allow(clippy::too_many_arguments)]
+fn item_row(
+    ui: &mut egui::Ui,
+    section: WorkbenchSection,
+    idx: usize,
+    icon: &str,
+    doc: &mut Document,
+    view: &mut ViewSettings,
+    state: &mut WorkspaceState,
+    switch_to: &mut Option<(WorkbenchSection, usize)>,
+    delete_batch: &mut Option<(WorkbenchSection, Vec<usize>)>,
+    is_active: bool,
+    indent: f32,
+) -> Option<egui::Rect> {
+    let theme = view.theme;
+    let tr = view.language.tr();
+    let cat = SelectionCategory::from_section(section);
+    let input_id = Id::new("workspace_rename_input");
+    let target = (section, idx);
+    let highlighted = if view.selection.owns(cat) {
+        view.selection.contains(cat, idx)
+    } else if section == WorkbenchSection::Resources {
+        view.selected_resource == Some(idx)
+    } else {
+        is_active
+    };
+
+    ui.horizontal(|ui| {
+        if indent > 0.0 {
+            ui.add_space(indent);
+        }
+        if state.renaming_target == Some(target) {
+            let resp = ui.add(
+                TextEdit::singleline(&mut state.rename_buf)
+                    .id(input_id)
+                    .desired_width(ui.available_width().max(60.0)),
+            );
+            if state.focus_rename_input {
+                resp.request_focus();
+                state.focus_rename_input = false;
+            }
+            let enter = ui.input(|i| i.key_pressed(egui::Key::Enter));
+            let esc = ui.input(|i| i.key_pressed(egui::Key::Escape));
+            if enter || resp.lost_focus() {
+                let raw = state.rename_buf.clone();
+                rename_item(doc, view, section, idx, &raw, is_active);
+                state.renaming_target = None;
+            } else if esc {
+                state.renaming_target = None;
+            }
+            return None;
+        }
+
+        let row_w = ui.available_width().max(60.0);
+        let (rect, resp) = ui.allocate_exact_size(egui::vec2(row_w, 22.0), Sense::click());
+        if highlighted || resp.hovered() {
+            ui.painter().rect_filled(rect, 4.0, color(theme.active));
+        }
+        let label = item_label(view, section, idx);
+        let row_icon = if section == WorkbenchSection::Resources {
+            view.resources[idx].icon()
+        } else {
+            icon
+        };
+        ui.painter().text(
+            egui::pos2(rect.left() + 8.0, rect.center().y),
+            egui::Align2::LEFT_CENTER,
+            format!("{row_icon} {label}"),
+            egui::FontId::proportional(12.5),
+            if highlighted {
+                color(theme.text)
+            } else {
+                color(theme.muted)
+            },
+        );
+
+        if resp.clicked() {
+            let mods = ui.input(|i| i.modifiers);
+            if mods.shift || mods.command {
+                let baseline = if view.active_section == Some(section) {
+                    view.active_index
+                } else {
+                    None
+                };
+                view.selection.click(cat, idx, mods, baseline);
+                if section == WorkbenchSection::Resources {
+                    view.selected_resource = Some(idx);
+                }
+            } else {
+                view.selection.click(cat, idx, mods, None);
+                if section == WorkbenchSection::Resources {
+                    view.selected_resource = Some(idx);
+                }
+                *switch_to = Some(target);
+            }
+        }
+        if resp.double_clicked() {
+            *switch_to = Some(target);
+            state.renaming_target = Some(target);
+            state.focus_rename_input = true;
+            state.rename_buf = item_title(view, section, idx);
+        }
+        resp.context_menu(|ui| {
+            // Clic derecho sobre un ítem fuera de la selección: pasa a ser la selección.
+            if !view.selection.contains(cat, idx) {
+                view.selection
+                    .click(cat, idx, egui::Modifiers::NONE, None);
+                if section == WorkbenchSection::Resources {
+                    view.selected_resource = Some(idx);
+                }
+            }
+            let selected = view.selection.indices(cat);
+            if selected.len() <= 1 && ui.button(tr.wb_rename).clicked() {
+                *switch_to = Some(target);
+                state.renaming_target = Some(target);
+                state.focus_rename_input = true;
+                state.rename_buf = item_title(view, section, idx);
+                ui.close_menu();
+            }
+            ui.menu_button(tr.wb_move_to_shelf, |ui| {
+                let names = view.shelf_names(section).to_vec();
+                if ui.button(tr.wb_no_shelf).clicked() {
+                    for i in &selected {
+                        view.set_item_shelf(section, *i, None);
+                    }
+                    doc.dirty = true;
+                    ui.close_menu();
+                }
+                for name in names {
+                    if ui.button(&name).clicked() {
+                        for i in &selected {
+                            view.set_item_shelf(section, *i, Some(name.clone()));
+                        }
+                        doc.dirty = true;
+                        ui.close_menu();
+                    }
+                }
+            });
+            if ui.button(tr.wb_delete).clicked() {
+                *delete_batch = Some((section, selected));
+                ui.close_menu();
+            }
+        });
+        Some(rect)
+    })
+    .inner
+}
+
+/// Cabecera de una estantería dentro de una categoría. Devuelve su rectángulo
+/// (o `None` mientras se renombra en línea).
+fn shelf_row(
+    ui: &mut egui::Ui,
+    section: WorkbenchSection,
+    name: &str,
+    count: usize,
+    doc: &mut Document,
+    view: &mut ViewSettings,
+    state: &mut WorkspaceState,
+) -> Option<egui::Rect> {
+    let theme = view.theme;
+    let tr = view.language.tr();
+    let muted = color(theme.muted);
+    let target = (section, name.to_owned());
+    let input_id = Id::new("workspace_shelf_input");
+
+    if state.renaming_shelf.as_ref() == Some(&target) {
+        let resp = ui.add(
+            TextEdit::singleline(&mut state.shelf_buf)
+                .id(input_id)
+                .desired_width(ui.available_width().max(60.0)),
+        );
+        if state.focus_shelf_input {
+            resp.request_focus();
+            state.focus_shelf_input = false;
+        }
+        let enter = ui.input(|i| i.key_pressed(egui::Key::Enter));
+        let esc = ui.input(|i| i.key_pressed(egui::Key::Escape));
+        if enter || resp.lost_focus() {
+            let raw = state.shelf_buf.clone();
+            view.rename_shelf(section, name, &raw);
+            doc.dirty = true;
+            state.renaming_shelf = None;
+        } else if esc {
+            state.renaming_shelf = None;
+        }
+        return None;
+    }
+
+    let collapsed = shelf_is_collapsed(state, section, name);
+    let (rect, resp) = ui.allocate_exact_size(
+        egui::vec2(ui.available_width().max(60.0), 20.0),
+        Sense::click(),
+    );
+    if resp.hovered() {
+        ui.painter().rect_filled(rect, 4.0, color(theme.active));
+    }
+    let c = egui::pos2(rect.left() + 9.0, rect.center().y);
+    let pts = if collapsed {
+        vec![
+            egui::pos2(c.x - 2.5, c.y - 4.5),
+            egui::pos2(c.x - 2.5, c.y + 4.5),
+            egui::pos2(c.x + 4.0, c.y),
+        ]
+    } else {
+        vec![
+            egui::pos2(c.x - 4.5, c.y - 2.5),
+            egui::pos2(c.x + 4.5, c.y - 2.5),
+            egui::pos2(c.x, c.y + 4.0),
+        ]
+    };
+    ui.painter()
+        .add(egui::Shape::convex_polygon(pts, muted, Stroke::NONE));
+    ui.painter().text(
+        egui::pos2(rect.left() + 22.0, rect.center().y),
+        egui::Align2::LEFT_CENTER,
+        format!("{} {}", egui_remixicon::icons::ARCHIVE_DRAWER_LINE, name),
+        egui::FontId::proportional(12.0),
+        muted,
+    );
+    ui.painter().text(
+        egui::pos2(rect.right() - 8.0, rect.center().y),
+        egui::Align2::RIGHT_CENTER,
+        count.to_string(),
+        egui::FontId::proportional(10.5),
+        muted.gamma_multiply(0.8),
+    );
+    if resp.clicked() {
+        toggle_shelf_collapsed(state, section, name);
+    }
+    if resp.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    resp.context_menu(|ui| {
+        if ui.button(tr.wb_rename).clicked() {
+            state.renaming_shelf = Some(target.clone());
+            state.shelf_buf = name.to_owned();
+            state.focus_shelf_input = true;
+            ui.close_menu();
+        }
+        if ui.button(tr.wb_shelf_delete).clicked() {
+            view.remove_shelf(section, name);
+            doc.dirty = true;
+            ui.close_menu();
+        }
+    });
+    Some(rect)
+}
+
 /// Lista de ítems de una sección con selección múltiple (solo dentro de la misma categoría).
 ///
 /// - Clic: selecciona solo ese y lo abre.
@@ -522,152 +799,201 @@ fn item_list(
     guide_x: f32,
 ) {
     let count = item_count(view, section);
-    if count == 0 {
+    // Estanterías declaradas + las que aparezcan en los ítems (proyectos viejos).
+    let mut shelves = view.shelf_names(section).to_vec();
+    for idx in 0..count {
+        if let Some(sh) = view.item_shelf(section, idx) {
+            if !shelves.contains(&sh) {
+                shelves.push(sh);
+            }
+        }
+    }
+    if count == 0 && shelves.is_empty() {
         return;
     }
     let theme = view.theme;
     let tr = view.language.tr();
     let cat = SelectionCategory::from_section(section);
-    let input_id = Id::new("workspace_rename_input");
-    let mut row_rects: Vec<egui::Rect> = Vec::new();
+    let muted = color(theme.muted);
+    let mut root_rects: Vec<egui::Rect> = Vec::new();
+    let mut shelf_groups: Vec<(egui::Rect, Vec<egui::Rect>)> = Vec::new();
 
     ui.horizontal(|ui| {
         ui.add_space(26.0);
         ui.vertical(|ui| {
+            // Ítems sin estantería: a la vista, como siempre.
             for idx in 0..count {
-                let target = (section, idx);
+                if view.item_shelf(section, idx).is_some() {
+                    continue;
+                }
                 let is_active = view.preview_map.is_none()
                     && view.active_section == Some(section)
                     && view.active_index == Some(idx);
-                // Si la selección vive en esta categoría manda ella; si no, se marca el ítem abierto.
-                let highlighted = if view.selection.owns(cat) {
-                    view.selection.contains(cat, idx)
-                } else if section == WorkbenchSection::Resources {
-                    view.selected_resource == Some(idx)
-                } else {
-                    is_active
-                };
+                if let Some(rect) = item_row(
+                    ui,
+                    section,
+                    idx,
+                    icon,
+                    doc,
+                    view,
+                    state,
+                    switch_to,
+                    delete_batch,
+                    is_active,
+                    0.0,
+                ) {
+                    root_rects.push(rect);
+                }
+            }
 
-                if state.renaming_target == Some(target) {
+            // Estanterías: cada una con su cabecera plegable.
+            for name in shelves.clone() {
+                let indices: Vec<usize> = (0..count)
+                    .filter(|&i| {
+                        view.item_shelf(section, i).as_deref() == Some(name.as_str())
+                    })
+                    .collect();
+                let collapsed = shelf_is_collapsed(state, section, &name);
+                let header = shelf_row(ui, section, &name, indices.len(), doc, view, state);
+                let mut rows = Vec::new();
+                if !collapsed {
+                    for idx in indices {
+                        let is_active = view.preview_map.is_none()
+                            && view.active_section == Some(section)
+                            && view.active_index == Some(idx);
+                        if let Some(rect) = item_row(
+                            ui,
+                            section,
+                            idx,
+                            icon,
+                            doc,
+                            view,
+                            state,
+                            switch_to,
+                            delete_batch,
+                            is_active,
+                            14.0,
+                        ) {
+                            rows.push(rect);
+                        }
+                    }
+                }
+                if let Some(h) = header {
+                    shelf_groups.push((h, rows));
+                }
+            }
+
+            // Crear una estantería nueva.
+            if state.new_shelf == Some(section) {
+                ui.horizontal(|ui| {
+                    ui.add_space(14.0);
                     let resp = ui.add(
-                        TextEdit::singleline(&mut state.rename_buf)
-                            .id(input_id)
+                        TextEdit::singleline(&mut state.shelf_buf)
+                            .hint_text(tr.wb_new_shelf)
                             .desired_width(ui.available_width().max(60.0)),
                     );
-                    if state.focus_rename_input {
+                    if state.focus_shelf_input {
                         resp.request_focus();
-                        state.focus_rename_input = false;
+                        state.focus_shelf_input = false;
                     }
                     let enter = ui.input(|i| i.key_pressed(egui::Key::Enter));
                     let esc = ui.input(|i| i.key_pressed(egui::Key::Escape));
                     if enter || resp.lost_focus() {
-                        let raw = state.rename_buf.clone();
-                        rename_item(doc, view, section, idx, &raw, is_active);
-                        state.renaming_target = None;
+                        let raw = state.shelf_buf.clone();
+                        if !raw.trim().is_empty() {
+                            let final_name = view.add_shelf(section, &raw);
+                            if !final_name.is_empty() {
+                                // Si hay algo seleccionado, entra directo a la estantería.
+                                let selected = view.selection.indices(cat);
+                                for i in selected {
+                                    view.set_item_shelf(section, i, Some(final_name.clone()));
+                                }
+                                doc.dirty = true;
+                            }
+                        }
+                        state.new_shelf = None;
                     } else if esc {
-                        state.renaming_target = None;
+                        state.new_shelf = None;
                     }
-                } else {
-                    let row_w = ui.available_width().max(60.0);
-                    let (rect, resp) =
-                        ui.allocate_exact_size(egui::vec2(row_w, 22.0), Sense::click());
-                    row_rects.push(rect);
-                    if highlighted || resp.hovered() {
-                        ui.painter().rect_filled(rect, 4.0, color(theme.active));
-                    }
-                    let label = item_label(view, section, idx);
-                    let row_icon = if section == WorkbenchSection::Resources {
-                        view.resources[idx].icon()
-                    } else {
-                        icon
-                    };
-                    ui.painter().text(
-                        egui::pos2(rect.left() + 8.0, rect.center().y),
-                        egui::Align2::LEFT_CENTER,
-                        format!("{row_icon} {label}"),
-                        egui::FontId::proportional(12.5),
-                        if highlighted {
-                            color(theme.text)
-                        } else {
-                            color(theme.muted)
-                        },
-                    );
-
-                    if resp.clicked() {
-                        let mods = ui.input(|i| i.modifiers);
-                        if mods.shift || mods.command {
-                            let baseline = if view.active_section == Some(section) {
-                                view.active_index
-                            } else {
-                                None
-                            };
-                            view.selection.click(cat, idx, mods, baseline);
-                            if section == WorkbenchSection::Resources {
-                                view.selected_resource = Some(idx);
-                            }
-                        } else {
-                            view.selection.click(cat, idx, mods, None);
-                            if section == WorkbenchSection::Resources {
-                                view.selected_resource = Some(idx);
-                            }
-                            *switch_to = Some(target);
-                        }
-                    }
-                    if resp.double_clicked() {
-                        *switch_to = Some(target);
-                        state.renaming_target = Some(target);
-                        state.focus_rename_input = true;
-                        state.rename_buf = item_title(view, section, idx);
-                    }
-                    resp.context_menu(|ui| {
-                        // Clic derecho sobre un ítem fuera de la selección: pasa a ser la selección.
-                        if !view.selection.contains(cat, idx) {
-                            view.selection
-                                .click(cat, idx, egui::Modifiers::NONE, None);
-                            if section == WorkbenchSection::Resources {
-                                view.selected_resource = Some(idx);
-                            }
-                        }
-                        let selected = view.selection.indices(cat);
-                        if selected.len() <= 1 && ui.button(tr.wb_rename).clicked() {
-                            *switch_to = Some(target);
-                            state.renaming_target = Some(target);
-                            state.focus_rename_input = true;
-                            state.rename_buf = item_title(view, section, idx);
-                            ui.close_menu();
-                        }
-                        if ui.button(tr.wb_delete).clicked() {
-                            *delete_batch = Some((section, selected));
-                            ui.close_menu();
-                        }
-                    });
+                });
+            } else if count > 0 {
+                let btn = ui.add(
+                    egui::Label::new(
+                        egui::RichText::new(format!("＋ {}", tr.wb_new_shelf))
+                            .size(11.5)
+                            .color(muted),
+                    )
+                    .sense(Sense::click()),
+                );
+                if btn.clicked() {
+                    state.new_shelf = Some(section);
+                    state.shelf_buf.clear();
+                    state.focus_shelf_input = true;
+                }
+                if btn.hovered() {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                 }
             }
         });
     });
 
-    // Líneas del árbol: de la categoría a cada objeto de la lista.
-    if let Some(first) = row_rects.first() {
-        let stroke = Stroke::new(1.0_f32, color(theme.border));
-        let bottom = row_rects.last().map_or(first.bottom(), |r| r.bottom());
+    // Líneas del árbol: de la categoría a cada objeto y a cada estantería.
+    let stroke = Stroke::new(1.0_f32, color(theme.border));
+    let mut bottom = header_y;
+    for rect in &root_rects {
+        bottom = bottom.max(rect.bottom());
+    }
+    for (header, rows) in &shelf_groups {
+        bottom = bottom.max(header.bottom());
+        if let Some(last) = rows.last() {
+            bottom = bottom.max(last.bottom());
+        }
+    }
+    if bottom > header_y {
+        ui.painter().line_segment(
+            [egui::pos2(guide_x, header_y), egui::pos2(guide_x, bottom)],
+            stroke,
+        );
+    }
+    for rect in &root_rects {
         ui.painter().line_segment(
             [
-                egui::pos2(guide_x, header_y),
-                egui::pos2(guide_x, bottom),
+                egui::pos2(guide_x, rect.center().y),
+                egui::pos2((guide_x + 11.0).min(rect.left() - 1.0), rect.center().y),
             ],
             stroke,
         );
-        for rect in &row_rects {
+    }
+    for (header, rows) in &shelf_groups {
+        ui.painter().line_segment(
+            [
+                egui::pos2(guide_x, header.center().y),
+                egui::pos2((guide_x + 11.0).min(header.left() - 1.0), header.center().y),
+            ],
+            stroke,
+        );
+        let sx = guide_x + 14.0;
+        if let (Some(first), Some(last)) = (rows.first(), rows.last()) {
             ui.painter().line_segment(
                 [
-                    egui::pos2(guide_x, rect.center().y),
-                    egui::pos2((guide_x + 11.0).min(rect.left() - 1.0), rect.center().y),
+                    egui::pos2(sx, header.bottom()),
+                    egui::pos2(sx, last.bottom().max(first.bottom())),
                 ],
                 stroke,
             );
+            for rect in rows {
+                ui.painter().line_segment(
+                    [
+                        egui::pos2(sx, rect.center().y),
+                        egui::pos2((sx + 9.0).min(rect.left() - 1.0), rect.center().y),
+                    ],
+                    stroke,
+                );
+            }
         }
     }
 }
+
 
 /// Contenido del explorador, compartido entre el panel acoplado y el viewport flotante.
 /// Contenido del explorador, compartido entre el panel acoplado y el viewport flotante.
