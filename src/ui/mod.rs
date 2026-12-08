@@ -76,8 +76,11 @@ pub fn reset_click_outside_guard(ctx: &egui::Context, id: egui::Id) {
 }
 
 pub mod board;
+pub mod cartography;
 pub mod editor;
+pub mod find;
 pub mod layout;
+pub mod md;
 pub mod menu;
 pub mod notes;
 pub mod overlays;
@@ -142,4 +145,6 @@ pub struct Actions {
     pub zoom_step: i32,
     pub align: Option<Alignment>,
     pub insert: Option<Insert>,
+    /// Abrir o enfocar el panel de buscar y reemplazar (Ctrl+H).
+    pub find_replace: bool,
 }

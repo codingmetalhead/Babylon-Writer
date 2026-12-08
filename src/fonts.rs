@@ -56,6 +56,26 @@ pub fn setup_fonts(ctx: &egui::Context) -> Vec<String> {
     let fallback = fonts.families[&FontFamily::Proportional].clone();
     let mut names = Vec::new();
 
+    // Fuentes caligráficas del sistema para los mapas de cartografía.
+    // Si no existen, la familia igual queda registrada con el fallback normal.
+    let cartography_fonts = [
+        ("Cartografia", r"C:\Windows\Fonts\gabriola.ttf"),
+        ("CartografiaItalica", r"C:\Windows\Fonts\palai.ttf"),
+        ("CartografiaTitulo", r"C:\Windows\Fonts\segoesc.ttf"),
+        ("CartografiaClasica", r"C:\Windows\Fonts\constan.ttf"),
+    ];
+    for (name, path) in cartography_fonts {
+        let mut chain = Vec::new();
+        if let Ok(bytes) = fs::read(path) {
+            fonts
+                .font_data
+                .insert(name.to_owned(), Arc::new(FontData::from_owned(bytes)));
+            chain.push(name.to_owned());
+        }
+        chain.extend(fallback.iter().cloned());
+        fonts.families.insert(FontFamily::Name(name.into()), chain);
+    }
+
     if let Some(dir) = find_fonts_dir() {
         let mut files: Vec<PathBuf> = fs::read_dir(dir)
             .map(|rd| rd.filter_map(|e| e.ok()).map(|e| e.path()).collect())
@@ -81,6 +101,28 @@ pub fn setup_fonts(ctx: &egui::Context) -> Vec<String> {
             chain.extend(fallback.iter().cloned());
             fonts.families.insert(FontFamily::Name(stem.into()), chain);
             names.push(stem.to_owned());
+        }
+    }
+
+    // Serif antigua para los rótulos de los mapas: Crimson Text (OFL, ya incluida
+    // en ./fonts). Si falta, Constantia del sistema o la fuente por defecto. Las
+    // familias de Windows que no existan en este equipo caen a la misma serif.
+    let serif = ["CrimsonText-Regular", "CartografiaClasica"]
+        .into_iter()
+        .find(|n| fonts.font_data.contains_key(*n));
+    let serif_chain = |extra: &[String]| -> Vec<String> {
+        let mut chain: Vec<String> = serif.iter().map(|s| s.to_string()).collect();
+        chain.extend(extra.iter().cloned());
+        chain
+    };
+    fonts
+        .families
+        .insert(FontFamily::Name("CartografiaSerif".into()), serif_chain(&fallback));
+    for name in ["Cartografia", "CartografiaItalica", "CartografiaTitulo", "CartografiaClasica"] {
+        if !fonts.font_data.contains_key(name) {
+            fonts
+                .families
+                .insert(FontFamily::Name(name.into()), serif_chain(&fallback));
         }
     }
 

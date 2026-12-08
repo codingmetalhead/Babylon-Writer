@@ -82,14 +82,17 @@ pub fn normalize_version(s: &str) -> String {
     s.trim().trim_start_matches(['v', 'V']).to_string()
 }
 
-fn parse_semver(s: &str) -> (u64, u64, u64) {
+fn parse_semver(s: &str) -> (u64, u64, u64, bool) {
     let normalized = normalize_version(s);
-    let core = normalized.split(['-', '+']).next().unwrap_or("");
+    let no_build = normalized.split('+').next().unwrap_or("");
+    // Una version final (sin sufijo -alpha/-beta) es mayor que su pre-release.
+    let is_release = !no_build.contains('-');
+    let core = no_build.split('-').next().unwrap_or("");
     let mut parts = core.split('.');
     let major = parts.next().and_then(|p| p.parse().ok()).unwrap_or(0);
     let minor = parts.next().and_then(|p| p.parse().ok()).unwrap_or(0);
     let patch = parts.next().and_then(|p| p.parse().ok()).unwrap_or(0);
-    (major, minor, patch)
+    (major, minor, patch, is_release)
 }
 
 pub fn open_url(url: &str) {
@@ -116,5 +119,7 @@ mod tests {
         assert!(!is_newer("v0.1.0", "0.1.0"));
         assert!(!is_newer("0.1.0", "0.1.1"));
         assert!(is_newer("0.1.1-beta", "0.1.0"));
+        assert!(is_newer("v1.0.0", "1.0.0-alpha"));
+        assert!(!is_newer("v1.0.0-alpha", "1.0.0-alpha"));
     }
 }

@@ -2,7 +2,7 @@ use super::{Actions, Insert};
 use crate::settings::Alignment;
 use eframe::egui::{Context, Key, Modifiers};
 
-pub fn handle(ctx: &Context, a: &mut Actions) {
+pub fn handle(ctx: &Context, a: &mut Actions, document_history: bool) {
     let editing_text = ctx.wants_keyboard_input();
     ctx.input_mut(|i| {
         let ctrl = Modifiers::COMMAND;
@@ -23,14 +23,17 @@ pub fn handle(ctx: &Context, a: &mut Actions) {
         a.open |= hit(ctrl, Key::O);
         a.save |= hit(ctrl, Key::S);
         a.export |= hit(ctrl, Key::M);
+        a.find_replace |= hit(ctrl, Key::H);
         a.toggle_pages |= hit(shift, Key::P);
         a.toggle_focus |= hit(Modifiers::NONE, Key::F11);
 
-        // Ctrl+Z / Ctrl+Y solo cuando no hay un campo de texto con foco: en ese
-        // caso el historial lo maneja el propio TextEdit (texto escrito).
-        if !editing_text {
+        // Rehacer siempre (Ctrl+Y / Ctrl+Shift+Z). Ctrl+Z del texto lo maneja
+        // el TextEdit cuando hay un campo con foco; si no, va al historial del proyecto.
+        if document_history {
             a.redo |= hit(shift, Key::Z) || hit(ctrl, Key::Y);
-            a.undo |= hit(ctrl, Key::Z);
+            if !editing_text {
+                a.undo |= hit(ctrl, Key::Z);
+            }
         }
 
         for (key, align) in [

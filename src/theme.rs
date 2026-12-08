@@ -182,6 +182,31 @@ fn default_true() -> bool {
     true
 }
 
+/// Ritmo de fotogramas. El objetivo en cualquier PC es 60 estables.
+/// 100+ fps solo es posible con `Uncapped` (vsync apagado) o un monitor de 120/144 Hz.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum FramePace {
+    /// Vsync encendido. En un monitor de 60 Hz el techo es 60.
+    #[default]
+    Vsync,
+    /// Tope de 60 fps (vsync apagado al iniciar).
+    Cap60,
+    /// Tope de 120 fps (vsync apagado al iniciar).
+    Cap120,
+    /// Sin tope y vsync apagado. Puede haber tearing y más uso de GPU.
+    Uncapped,
+}
+
+impl FramePace {
+    pub const ALL: [Self; 4] = [Self::Vsync, Self::Cap60, Self::Cap120, Self::Uncapped];
+
+    /// Si al arrancar hay que pedir vsync al compositor.
+    pub fn uses_vsync(self) -> bool {
+        matches!(self, Self::Vsync)
+    }
+}
+
 /// Preferencias persistentes: paleta, idioma y aviso de actualizaciones.
 /// El `flatten` de la paleta mantiene compatibilidad con el JSON anterior.
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
@@ -195,6 +220,10 @@ pub struct Preferences {
     pub check_updates: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ignored_update: Option<String>,
+    #[serde(default)]
+    pub show_fps: bool,
+    #[serde(default)]
+    pub frame_pace: FramePace,
 }
 
 impl Default for Preferences {
@@ -204,6 +233,8 @@ impl Default for Preferences {
             language: Language::default(),
             check_updates: true,
             ignored_update: None,
+            show_fps: false,
+            frame_pace: FramePace::Vsync,
         }
     }
 }

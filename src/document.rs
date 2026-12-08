@@ -5,8 +5,8 @@ use crate::settings::{Alignment, PageFormat};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::{
     novel_format::{
-        ensure_novel_extension, is_novel_path, read_novel_file, write_novel_file,
-        NOVEL_FORMAT_VERSION,
+        encode_novel_bytes, ensure_novel_extension, is_novel_path, read_novel_file,
+        write_novel_encoded, NOVEL_FORMAT_VERSION,
     },
     settings::{ChapterItem, OpenTab, ResourceItem, WorkbenchSection},
 };
@@ -181,6 +181,35 @@ pub fn split_marker(line: &str) -> (Option<Alignment>, &str) {
         }
     }
     (None, line)
+}
+
+/// Nivel de título markdown: 1 = `# `, 2 = `## `, 3 = `### `.
+/// Tiene que ir al inicio de la línea (después de la marca de alineación) y
+/// llevar un espacio; hasta `######`.
+pub fn heading_level(line: &str) -> Option<u8> {
+    let hashes = line.bytes().take_while(|&b| b == b'#').count();
+    if (1..=6).contains(&hashes) && line.as_bytes().get(hashes) == Some(&b' ') {
+        Some(hashes as u8)
+    } else {
+        None
+    }
+}
+
+/// Factor de tamaño respecto al cuerpo: `#` ≈ 1.8×, `##` ≈ 1.45×, `###` ≈ 1.2×.
+pub fn heading_scale(level: u8) -> f32 {
+    match level {
+        1 => 1.8,
+        2 => 1.45,
+        3 => 1.2,
+        4 => 1.1,
+        5 => 1.05,
+        _ => 1.0,
+    }
+}
+
+/// Bytes del prefijo (`#`… más el espacio).
+pub fn heading_prefix_len(level: u8) -> usize {
+    level as usize + 1
 }
 
 /// Si una línea es una inserción de recurso `![titulo](resources/archivo)`, devuelve `(titulo, archivo)`.
@@ -379,6 +408,8 @@ fn parse_imported_bytes(
         book_year: String::new(),
         book_cover: None,
         book_back_cover: None,
+        cartography: None,
+        maps: Vec::new(),
         trash: Vec::new(),
         open_tabs: vec![OpenTab {
             section: WorkbenchSection::Story,
@@ -386,6 +417,7 @@ fn parse_imported_bytes(
         }],
         active_section: Some(WorkbenchSection::Story),
         active_index: Some(0),
+        ai_summaries: None,
     })
 }
 
@@ -536,6 +568,14 @@ pub struct Stats {
     pub paragraphs: usize,
 }
 
+/// Nombre vacío o el marcador que el editor usa cuando todavía no hay archivo.
+pub(crate) fn is_untitled_name(name: &str) -> bool {
+    matches!(
+        name.trim(),
+        "" | "Sin título" | "Sin titulo" | "Untitled" | "Sem título"
+    )
+}
+
 /// El documento abierto: su texto, su formato y si hay cambios sin guardar.
 pub struct Document {
     pub text: String,
@@ -544,6 +584,9 @@ pub struct Document {
     pub project_name: Option<String>,
     pub dirty: bool,
     pub status: String,
+    /// Hash del último .novel escrito; evita reescribir el mismo contenido.
+    #[cfg(not(target_arch = "wasm32"))]
+    last_saved_hash: Option<u64>,
 }
 
 impl Document {
@@ -555,6 +598,8 @@ impl Document {
             project_name: None,
             dirty: false,
             status: String::from("Listo"),
+            #[cfg(not(target_arch = "wasm32"))]
+            last_saved_hash: None,
         }
     }
 
@@ -598,7 +643,7 @@ impl Document {
     pub fn title(&self) -> String {
         if let Some(name) = &self.project_name {
             let trimmed = name.trim();
-            if !trimmed.is_empty() {
+            if !trimmed.is_empty() && !is_untitled_name(trimmed) {
                 return trimmed.to_owned();
             }
         }
@@ -713,7 +758,14 @@ impl Document {
                 }
             } else {
                 self.open_path(path.clone());
-                let title = self.format.header.clone();
+                let title = if self.format.header.trim().is_empty() {
+                    self.title()
+                } else {
+                    self.format.header.clone()
+                };
+                if self.format.header.trim().is_empty() {
+                    self.format.header = title.clone();
+                }
                 let fallback = NovelProjectData {
                     version: NOVEL_FORMAT_VERSION,
                     project_name: self.title(),
@@ -734,6 +786,8 @@ impl Document {
                     book_year: String::new(),
                     book_cover: None,
                     book_back_cover: None,
+                    cartography: None,
+                    maps: Vec::new(),
                     trash: Vec::new(),
                     open_tabs: vec![OpenTab {
                         section: WorkbenchSection::Story,
@@ -741,6 +795,7 @@ impl Document {
                     }],
                     active_section: Some(WorkbenchSection::Story),
                     active_index: Some(0),
+                    ai_summaries: None,
                 };
                 Some((path, fallback))
             }
@@ -752,13 +807,16 @@ impl Document {
         let mut data = read_novel_file(&path)?;
         data.format.sanitize();
         self.format = data.format.clone();
-        if !data.project_name.trim().is_empty() {
+        let stem = path
+            .file_stem()
+            .and_then(|n| n.to_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
+        if !is_untitled_name(&data.project_name) {
             self.project_name = Some(data.project_name.trim().to_owned());
         } else {
-            self.project_name = path
-                .file_stem()
-                .and_then(|n| n.to_str())
-                .map(str::to_owned);
+            self.project_name = stem;
         }
         self.path = Some(path);
         self.dirty = false;
@@ -776,7 +834,9 @@ impl Document {
         {
             match self.path.clone() {
                 // Guardar: escribe directo en el archivo abierto, sin diálogos.
-                Some(p) => self.write_novel_to(ensure_novel_extension(p), data),
+                Some(p) => {
+                    self.write_novel_to(ensure_novel_extension(p), data);
+                }
                 // Primera vez: se elige una ruta por defecto y se guarda en
                 // silencio. "Guardar como" es el único que abre el diálogo.
                 None => {
@@ -792,7 +852,7 @@ impl Document {
     }
 
     /// Guardado silencioso para autosave y cierre: nunca abre diálogos.
-    /// Devuelve `true` si el proyecto quedó escrito en disco.
+    /// Devuelve `true` solo si el proyecto quedó escrito en disco.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn autosave_project(&mut self, data: &mut NovelProjectData) -> bool {
         let target = self
@@ -800,8 +860,7 @@ impl Document {
             .clone()
             .map(ensure_novel_extension)
             .unwrap_or_else(|| self.default_save_path());
-        self.write_novel_to(target, data);
-        self.path.is_some()
+        self.write_novel_to(target, data)
     }
 
     /// Ruta automática para el primer guardado: Documentos/Babylon/<título>.novel.
@@ -869,7 +928,7 @@ impl Document {
     }
 
     #[cfg(not(target_arch = "wasm32"))]
-    fn write_novel_to(&mut self, path: PathBuf, data: &mut NovelProjectData) {
+    fn write_novel_to(&mut self, path: PathBuf, data: &mut NovelProjectData) -> bool {
         data.version = NOVEL_FORMAT_VERSION;
         data.project_name = self.title();
         self.format.sanitize();
@@ -893,14 +952,36 @@ impl Document {
             }
         }
 
-        match write_novel_file(&path, data) {
+        let encoded = match encode_novel_bytes(data) {
+            Ok(bytes) => bytes,
+            Err(e) => {
+                self.status = format!("No se pudo guardar .novel: {e}");
+                return false;
+            }
+        };
+        let hash = {
+            use std::hash::{Hash, Hasher};
+            let mut hasher = std::collections::hash_map::DefaultHasher::new();
+            encoded.hash(&mut hasher);
+            hasher.finish()
+        };
+        if self.last_saved_hash == Some(hash) {
+            self.path = Some(path);
+            self.dirty = false;
+            return false;
+        }
+
+        match write_novel_encoded(&path, &encoded) {
             Ok(()) => {
                 self.path = Some(path);
                 self.dirty = false;
+                self.last_saved_hash = Some(hash);
                 self.status = "Guardado (.novel)".into();
+                true
             }
             Err(e) => {
                 self.status = format!("No se pudo guardar .novel: {e}");
+                false
             }
         }
     }
@@ -1031,5 +1112,97 @@ impl Document {
                 Err(e) => format!("No se pudo exportar: {e}"),
             };
         }
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use super::*;
+    use crate::novel_format::{write_novel_file, NovelProjectData, NOVEL_FORMAT_VERSION};
+    use crate::settings::{ChapterItem, OpenTab, PageFormat, WorkbenchSection};
+
+    fn sample_project(name: &str, chapter_title: &str) -> NovelProjectData {
+        NovelProjectData {
+            version: NOVEL_FORMAT_VERSION,
+            project_name: name.to_owned(),
+            format: PageFormat::default(),
+            chapters: vec![ChapterItem::new(1, chapter_title.to_owned(), "hola".into())],
+            characters: Vec::new(),
+            worldbuilding: Vec::new(),
+            drafts: Vec::new(),
+            outline: Vec::new(),
+            notes: Vec::new(),
+            categories: crate::settings::legacy_categories(),
+            sticky_notes: Vec::new(),
+            resources: Vec::new(),
+            book_author: String::new(),
+            book_synopsis: String::new(),
+            book_tagline: String::new(),
+            book_publisher: String::new(),
+            book_year: String::new(),
+            book_cover: None,
+            book_back_cover: None,
+            cartography: None,
+            maps: Vec::new(),
+            trash: Vec::new(),
+            open_tabs: vec![OpenTab {
+                section: WorkbenchSection::Story,
+                index: 0,
+            }],
+            active_section: Some(WorkbenchSection::Story),
+            active_index: Some(0),
+            ai_summaries: None,
+        }
+    }
+
+    #[test]
+    fn clean_export_never_contains_the_assistant_summaries() {
+        let marker = "RESUMEN-OCULTO-DEL-ASISTENTE";
+        let mut data = sample_project("P", "Uno");
+        data.ai_summaries = Some(serde_json::json!({
+            "version": 1,
+            "docs": [{"id": "story:0", "order": 0, "title": "Uno", "summary": {"merged": marker}}]
+        }));
+        // Los exportadores (txt limpio) parten solo del texto de cada documento.
+        for chapter in &data.chapters {
+            assert!(!clean_text(&chapter.text).contains(marker));
+            assert!(!serde_json::to_string(chapter).unwrap().contains(marker));
+        }
+        assert!(data.ai_summaries.as_ref().unwrap().to_string().contains(marker));
+    }
+
+    #[test]
+    fn load_novel_keeps_path_and_uses_file_stem_when_untitled() {
+        let dir = env::temp_dir().join("babylon-open-path-test");
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("MiHistoria.novel");
+        let data = sample_project("Sin título", "");
+        write_novel_file(&path, &data).unwrap();
+
+        let mut doc = Document::new();
+        let loaded = doc.load_novel_project(path.clone()).unwrap();
+        assert_eq!(doc.path.as_ref(), Some(&path), "la ruta abierta tiene que quedar guardada");
+        assert_eq!(doc.title(), "MiHistoria");
+        assert_eq!(loaded.chapters[0].text, "hola");
+        assert!(!doc.dirty);
+    }
+
+    #[test]
+    fn heading_level_detects_hash_prefixes() {
+        assert_eq!(heading_level("# Título"), Some(1));
+        assert_eq!(heading_level("## Sub"), Some(2));
+        assert_eq!(heading_level("### Pequeño"), Some(3));
+        assert_eq!(heading_level("#### cuatro"), Some(4));
+        assert_eq!(heading_level("####### no"), None);
+        assert_eq!(heading_level("#sin-espacio"), None);
+        assert_eq!(heading_level(" # no al inicio"), None);
+        assert_eq!(heading_level("texto"), None);
+        assert_eq!(heading_level("#"), None);
+        assert_eq!(heading_level("# "), Some(1));
+        assert_eq!(heading_scale(1), 1.8);
+        assert_eq!(heading_scale(2), 1.45);
+        assert_eq!(heading_scale(3), 1.2);
+        assert_eq!(heading_prefix_len(1), 2);
+        assert_eq!(heading_prefix_len(3), 4);
     }
 }

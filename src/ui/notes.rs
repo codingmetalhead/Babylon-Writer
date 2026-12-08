@@ -4,13 +4,12 @@
 use super::editor::{
     configure_undoer, is_undo_redo_frame, push_undo_point, structural_edit, typed_word_boundary,
 };
-use super::{close_on_click_outside, reset_click_outside_guard};
 use crate::{
     settings::{StickyNote, ViewSettings},
     theme::color,
 };
 use eframe::egui::{
-    self, pos2, vec2, Color32, FontId, Id, Rect, Sense, Shape, Stroke, Ui,
+    self, pos2, vec2, Color32, Context, FontId, Galley, Id, Pos2, Rect, Sense, Shape, Stroke, Ui,
 };
 
 /// Color del papel de la nota: grises cálidos con un leve tinte.
@@ -121,6 +120,160 @@ fn timestamp_label(secs: i64) -> String {
 fn next_id(view: &ViewSettings) -> u64 {    view.sticky_notes.iter().map(|n| n.id).max().unwrap_or(0) + 1
 }
 
+
+const JUMP_NOTE_ID: &str = "babylon_note_jump_id";
+const HIGHLIGHT_ID: &str = "babylon_note_highlight";
+
+#[derive(Clone, Default)]
+pub struct NoteHighlight {
+    pub start: usize,
+    pub end: usize,
+    pub until: f64,
+}
+
+/// Pide al editor que abra el panel, seleccione esta nota y salte a su ancla.
+pub fn request_jump_note(ctx: &Context, id: u64) {
+    ctx.data_mut(|d| d.insert_temp(Id::new(JUMP_NOTE_ID), id));
+    ctx.request_repaint();
+}
+
+pub fn take_jump_note(ctx: &Context) -> Option<u64> {
+    let id = ctx.data(|d| d.get_temp::<u64>(Id::new(JUMP_NOTE_ID)));
+    if id.is_some() {
+        ctx.data_mut(|d| d.remove_temp::<u64>(Id::new(JUMP_NOTE_ID)));
+    }
+    id
+}
+
+pub fn set_highlight(ctx: &Context, start: usize, end: usize, seconds: f32) {
+    let until = ctx.input(|i| i.time) + f64::from(seconds);
+    ctx.data_mut(|d| {
+        d.insert_temp(
+            Id::new(HIGHLIGHT_ID),
+            NoteHighlight {
+                start,
+                end,
+                until,
+            },
+        )
+    });
+    ctx.request_repaint();
+}
+
+pub fn current_highlight(ctx: &Context) -> Option<(usize, usize)> {
+    let h = ctx.data(|d| d.get_temp::<NoteHighlight>(Id::new(HIGHLIGHT_ID)))?;
+    let now = ctx.input(|i| i.time);
+    if now > h.until {
+        ctx.data_mut(|d| d.remove_temp::<NoteHighlight>(Id::new(HIGHLIGHT_ID)));
+        None
+    } else {
+        ctx.request_repaint();
+        Some((h.start, h.end))
+    }
+}
+
+fn normalize_ws(s: &str) -> String {
+    s.chars()
+        .map(|c| c.to_lowercase().next().unwrap_or(c))
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Busca un pasaje en el texto (índices de carácter). Exacto, luego ignorando
+/// mayúsculas y espacios repetidos, luego un prefijo único.
+pub fn locate_quote(haystack: &str, quote: &str) -> Option<(usize, usize)> {
+    let q = quote.trim();
+    if q.is_empty() {
+        return None;
+    }
+    if let Some(byte) = haystack.find(q) {
+        let start = haystack[..byte].chars().count();
+        return Some((start, start + q.chars().count()));
+    }
+    let q_norm = normalize_ws(q);
+    if q_norm.is_empty() {
+        return None;
+    }
+    let chars: Vec<char> = haystack.chars().collect();
+    if let Some((s, e)) = find_normalized(&chars, &q_norm) {
+        return Some((s, e));
+    }
+    let prefix: String = q.chars().take(80).collect();
+    let p = prefix.trim();
+    if p.chars().count() >= 12 {
+        if let Some(byte) = haystack.find(p) {
+            let start = haystack[..byte].chars().count();
+            return Some((start, start + p.chars().count()));
+        }
+    }
+    None
+}
+
+fn find_normalized(chars: &[char], needle: &str) -> Option<(usize, usize)> {
+    let nlen = needle.chars().count();
+    if nlen == 0 || chars.is_empty() {
+        return None;
+    }
+    let mut i = 0usize;
+    while i < chars.len() {
+        if chars[i].is_whitespace() {
+            i += 1;
+            continue;
+        }
+        let mut j = i;
+        let mut built = String::new();
+        let mut last_space = false;
+        while j < chars.len() && built.chars().count() < nlen {
+            let c = chars[j].to_lowercase().next().unwrap_or(chars[j]);
+            if c.is_whitespace() {
+                if !built.is_empty() && !last_space {
+                    built.push(' ');
+                    last_space = true;
+                }
+            } else {
+                built.push(c);
+                last_space = false;
+            }
+            j += 1;
+            if built == needle {
+                return Some((i, j));
+            }
+        }
+        i += 1;
+    }
+    None
+}
+
+/// Rango anclado de una nota. Si el texto se movió, se relocaliza por la cita.
+pub fn resolve_anchor(text: &str, note: &StickyNote) -> Option<(usize, usize)> {
+    let len = text.chars().count();
+    if note.sel_end > note.sel_start && note.sel_end <= len {
+        let a = crate::ui::editor::byte_at(text, note.sel_start);
+        let b = crate::ui::editor::byte_at(text, note.sel_end);
+        if text[a..b].trim() == note.quote.trim() {
+            return Some((note.sel_start, note.sel_end));
+        }
+    }
+    locate_quote(text, &note.quote)
+}
+
+fn anchor_screen_y(galley: &Galley, text_origin: Pos2, char_index: usize) -> f32 {
+    let mut idx = 0usize;
+    for row in &galley.rows {
+        let row_end = idx + row.glyphs.len();
+        if char_index < row_end || (char_index == idx && !row.glyphs.is_empty()) {
+            return text_origin.y + row.rect.center().y;
+        }
+        if char_index <= row_end {
+            return text_origin.y + row.rect.center().y;
+        }
+        idx = row_end + usize::from(row.ends_with_newline);
+    }
+    text_origin.y
+}
+
 fn new_note(
     view: &ViewSettings,
     id: u64,
@@ -148,6 +301,7 @@ fn new_note(
         note_x: 0.0,
         note_y: 0.0,
         depth: max_depth(view) + 1.0,
+        general: false,
     }
 }
 
@@ -174,6 +328,32 @@ pub fn add_note(view: &mut ViewSettings) {
     note.note_y = (0.26 + offset * 0.05).min(0.85);
     view.sticky_notes.push(note);
     view.show_notes_on_page = true;
+}
+
+/// Nota general del archivo: una por ítem; si ya existe, el texto se agrega al final.
+/// Devuelve la nota y si se creó (true) o se amplió una existente (false).
+pub fn add_general_note(view: &mut ViewSettings, text: &str) -> Option<(StickyNote, bool)> {
+    let (sec, idx) = (view.active_section, view.active_index);
+    if let Some(n) = view
+        .sticky_notes
+        .iter_mut()
+        .find(|n| n.general && n.belongs_to(sec, idx))
+    {
+        if !n.text.trim().is_empty() {
+            n.text.push_str("\n\n");
+        }
+        n.text.push_str(text);
+        return Some((n.clone(), false));
+    }
+    let before = view.sticky_notes.len();
+    add_note(view);
+    if view.sticky_notes.len() == before {
+        return None;
+    }
+    let n = view.sticky_notes.last_mut()?;
+    n.general = true;
+    n.text = text.to_owned();
+    Some((n.clone(), true))
 }
 
 /// Añade una nota en una página y posición concretas (clic sobre la hoja).
@@ -222,10 +402,10 @@ struct PlacedNote {
     page: usize,
     rect: Rect,
     page_top: f32,
+    range: Option<(usize, usize)>,
 }
 
 fn collect_notes(
-    ui: &Ui,
     view: &ViewSettings,
     page_x: f32,
     top_y: f32,
@@ -233,72 +413,73 @@ fn collect_notes(
     page_h: f32,
     gap: f32,
     count: usize,
+    text: &str,
+    galley: &Galley,
+    text_origin: Pos2,
 ) -> Vec<PlacedNote> {
     let section = view.active_section;
     let index = view.active_index;
 
-    let mut order: Vec<usize> = (0..view.sticky_notes.len())
-        .filter(|&i| view.sticky_notes[i].belongs_to(section, index))
-        .collect();
-    order.sort_by(|&a, &b| {
-        view.sticky_notes[a]
-            .depth
-            .partial_cmp(&view.sticky_notes[b].depth)
-            .unwrap_or(std::cmp::Ordering::Equal)
-    });
+    let mut items: Vec<(usize, Option<(usize, usize)>, f32)> = Vec::new();
+    for i in 0..view.sticky_notes.len() {
+        let n = &view.sticky_notes[i];
+        if !n.belongs_to(section, index) {
+            continue;
+        }
+        let range = resolve_anchor(text, n);
+        let y = if let Some((s, _)) = range {
+            anchor_screen_y(galley, text_origin, s)
+        } else {
+            // Notas de capítulo (sin cita): arriba de la hoja.
+            top_y + gap + 24.0
+        };
+        items.push((i, range, y));
+    }
+    // De arriba hacia abajo para apilar solapamientos hacia abajo.
+    items.sort_by(|a, b| a.2.partial_cmp(&b.2).unwrap_or(std::cmp::Ordering::Equal));
 
     let stride = page_h + gap;
     let card_w = (page_w * 0.27).clamp(148.0, 210.0);
     let card_h = card_w * 0.82;
     let mut placed: Vec<PlacedNote> = Vec::new();
 
-    let count_order = order.len();
-    for i in order {
+    for (i, range, anchor_y) in items {
         let n = &view.sticky_notes[i];
-        if n.page >= count {
-            continue;
-        }
-        let page_top = top_y + gap + n.page as f32 * stride;
-        let anchor = pos2(page_x + n.x * page_w, page_top + n.y * page_h);
-
-        let center = if n.note_pos {
-            let cx = page_x + n.note_x * page_w;
-            let lo = page_top + card_h * 0.5 + 6.0;
-            let hi = page_top + page_h - card_h * 0.5 - 6.0;
-            let cy = if hi > lo {
-                (page_top + n.note_y * page_h).clamp(lo, hi)
-            } else {
-                page_top + page_h * 0.5
-            };
-            pos2(cx, cy)
+        let page = if count == 0 {
+            0
         } else {
-            let to_right = n.x >= 0.5;
-            let cx = if to_right {
-                page_x + page_w + card_w * 0.5 + 14.0
-            } else {
-                page_x - card_w * 0.5 - 14.0
-            };
-            let lo = page_top + card_h * 0.5 + 6.0;
-            let hi = page_top + page_h - card_h * 0.5 - 6.0;
-            let mut cy = if hi > lo {
-                anchor.y.clamp(lo, hi)
-            } else {
-                page_top + page_h * 0.5
-            };
-            // Evitar que dos papelitos del mismo lado se pisen.
-            let mut rect = Rect::from_center_size(pos2(cx, cy), vec2(card_w, card_h));
-            for _ in 0..count_order.max(1) {
-                let hit = placed.iter().any(|p| p.rect.intersects(rect));
-                if !hit {
-                    break;
-                }
-                cy += card_h + 10.0;
-                rect = Rect::from_center_size(pos2(cx, cy), vec2(card_w, card_h));
-            }
-            rect.center()
+            let rel = (anchor_y - (top_y + gap)).max(0.0);
+            ((rel / stride).floor() as usize).min(count.saturating_sub(1))
         };
-
-        let rect = Rect::from_center_size(center, vec2(card_w, card_h));
+        let page_top = top_y + gap + page as f32 * stride;
+        let to_right = if n.note_pos {
+            n.note_x >= 0.5
+        } else {
+            n.x >= 0.5
+        };
+        let cx = if n.note_pos {
+            page_x + n.note_x * page_w
+        } else if to_right {
+            page_x + page_w + card_w * 0.5 + 14.0
+        } else {
+            page_x - card_w * 0.5 - 14.0
+        };
+        let lo = page_top + card_h * 0.5 + 6.0;
+        let hi = page_top + page_h - card_h * 0.5 - 6.0;
+        let mut cy = if hi > lo {
+            anchor_y.clamp(lo, hi)
+        } else {
+            page_top + page_h * 0.5
+        };
+        let mut rect = Rect::from_center_size(pos2(cx, cy), vec2(card_w, card_h));
+        for _ in 0..placed.len().saturating_add(2) {
+            let hit = placed.iter().any(|p: &PlacedNote| p.rect.intersects(rect));
+            if !hit {
+                break;
+            }
+            cy += card_h + 10.0;
+            rect = Rect::from_center_size(pos2(cx, cy), vec2(card_w, card_h));
+        }
         placed.push(PlacedNote {
             index: i,
             id: n.id,
@@ -306,12 +487,12 @@ fn collect_notes(
             created_at: n.created_at,
             quote: n.quote.clone(),
             text: n.text.clone(),
-            page: n.page,
+            page,
             rect,
             page_top,
+            range,
         });
     }
-    let _ = ui;
     placed
 }
 
@@ -462,12 +643,15 @@ pub fn paint_page_notes(
     page_h: f32,
     gap: f32,
     count: usize,
+    text: &str,
+    galley: &Galley,
+    text_origin: Pos2,
 ) {
     if view.active_section.is_none() || view.active_index.is_none() {
         return;
     }
 
-    let placed = collect_notes(ui, view, page_x, top_y, page_w, page_h, gap, count);
+    let placed = collect_notes(view, page_x, top_y, page_w, page_h, gap, count, text, galley, text_origin);
     let ctx = ui.ctx().clone();
     let selected = ctx.data(|d| d.get_temp::<u64>(selected_id()));
 
@@ -491,6 +675,8 @@ pub fn paint_page_notes(
             ctx.data_mut(|d| d.insert_temp(selected_id(), p.id));
             let d = max_depth(view) + 1.0;
             view.sticky_notes[p.index].depth = d;
+            view.show_notes = true;
+            request_jump_note(&ctx, p.id);
         }
 
         if resp.secondary_clicked() {
@@ -546,7 +732,7 @@ pub fn show_panel(ctx: &egui::Context, view: &mut ViewSettings) {
     let theme = view.theme;
     let tr = view.language.tr();
     let mut open = true;
-    let shown = egui::Window::new(tr.notes_title)
+    egui::Window::new(tr.notes_title)
         .id(egui::Id::new("sticky_notes_panel"))
         .open(&mut open)
         .default_width(300.0)
@@ -584,6 +770,10 @@ pub fn show_panel(ctx: &egui::Context, view: &mut ViewSettings) {
 
             let mut ids: Vec<usize> = (0..view.sticky_notes.len()).collect();
             ids.sort_by(|&a, &b| {
+                let (ga, gb) = (view.sticky_notes[a].general, view.sticky_notes[b].general);
+                if ga != gb {
+                    return gb.cmp(&ga);
+                }
                 view.sticky_notes[b]
                     .depth
                     .partial_cmp(&view.sticky_notes[a].depth)
@@ -617,6 +807,7 @@ pub fn show_panel(ctx: &egui::Context, view: &mut ViewSettings) {
                             )
                         };
                         let is_sel = selected == Some(id);
+                        let is_general = view.sticky_notes[i].general;
                         egui::Frame::new()
                             .fill(note_color(color_idx))
                             .stroke(if is_sel {
@@ -659,7 +850,9 @@ pub fn show_panel(ctx: &egui::Context, view: &mut ViewSettings) {
                                 });
 
                                 // 2) Texto citado (no editable).
-                                let quote_text = if quote.trim().is_empty() {
+                                let quote_text = if is_general {
+                                    "NOTA GENERAL DEL ARCHIVO".to_owned()
+                                } else if quote.trim().is_empty() {
                                     tr.notes_no_quote.to_owned()
                                 } else {
                                     format!(
@@ -716,6 +909,7 @@ pub fn show_panel(ctx: &egui::Context, view: &mut ViewSettings) {
             }
             if let Some(id) = select {
                 ctx.data_mut(|d| d.insert_temp(selected_id(), id));
+                request_jump_note(ctx, id);
             }
             if add {
                 add_note(view);
@@ -724,16 +918,10 @@ pub fn show_panel(ctx: &egui::Context, view: &mut ViewSettings) {
                 view.notes_placing = !view.notes_placing;
             }
         });
-    let win_id = egui::Id::new("sticky_notes_panel");
-    if !view.notes_placing {
-        if let Some(resp) = &shown {
-            if close_on_click_outside(ctx, win_id, &resp.response) {
-                open = false;
-            }
-        }
-    }
+    // Solo se cierra con la × (o desmarcando el panel en Ver). Antes se
+    // cerraba al hacer clic fuera, y ese mismo clic servía para cerrar un
+    // menú abierto, así que el panel desaparecía recién abierto.
     if !open {
-        reset_click_outside_guard(ctx, win_id);
         view.show_notes = false;
     }
 }

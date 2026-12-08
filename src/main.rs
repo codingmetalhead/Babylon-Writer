@@ -1,7 +1,14 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+#[cfg(all(feature = "ai-assistant", not(target_arch = "wasm32")))]
+mod ai;
+mod ai_sidecar;
 mod app;
 mod assets;
+mod cartography;
+mod cartography_land;
+mod cartography_render;
+mod cartography_stamps;
 mod channel;
 mod document;
 mod fonts;
@@ -27,8 +34,12 @@ fn main() -> eframe::Result<()> {
     if let Some(icon) = assets::window_icon() {
         viewport = viewport.with_icon(icon);
     }
+    let prefs = theme::Preferences::load();
     let options = eframe::NativeOptions {
         viewport,
+        // Vsync por defecto (60 en un monitor de 60 Hz). Sin límite o 100+
+        // requiere vsync apagado o un monitor de 120/144 Hz.
+        vsync: prefs.frame_pace.uses_vsync(),
         ..Default::default()
     };
 

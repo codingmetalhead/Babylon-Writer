@@ -5,8 +5,9 @@
 //! cuando una imagen o letra capital flota a su lado; después las filas se unen en una sola
 //! `Galley`, que es lo que consume el `TextEdit`.
 
+use super::md;
 use crate::{
-    document::{inline_spans, parse_resource_line, split_marker, Flags, PAGE_BREAK},
+    document::{heading_scale, parse_resource_line, split_marker, PAGE_BREAK},
     settings::{Alignment, PageFormat, VAlign, PX_PER_MM},
 };
 use eframe::egui::{
@@ -376,6 +377,163 @@ fn sliced_paragraph(
     out
 }
 
+thread_local! {
+    static ACTIVE: std::cell::Cell<Option<(usize, usize)>> = const { std::cell::Cell::new(None) };
+    static DECOS: std::cell::RefCell<Vec<Deco>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Rango (chars) del cursor/selección: esas líneas muestran las marcas markdown
+/// atenuadas; el resto se ve renderizado. `None` = todo renderizado.
+pub fn set_active_chars(r: Option<(usize, usize)>) {
+    ACTIVE.with(|a| a.set(r));
+}
+
+/// Decoraciones markdown de la última maquetación (líneas, viñetas, barras).
+pub fn take_decos() -> Vec<Deco> {
+    DECOS.with(|d| std::mem::take(&mut *d.borrow_mut()))
+}
+
+#[derive(Clone, Copy, Debug)]
+pub enum Deco {
+    Rule { ch: usize },
+    Quote { start: usize, end: usize, depth: u8, step: f32 },
+    Bullet { ch: usize, radius: f32 },
+    HLine { ch: usize, below: bool, x0: f32, x1: f32 },
+}
+
+fn push(job: &mut LayoutJob, r: Range<usize>, format: TextFormat, lead: f32) {
+    if r.is_empty() {
+        return;
+    }
+    job.sections.push(LayoutSection {
+        leading_space: lead,
+        byte_range: r,
+        format,
+    });
+}
+
+/// Secciones de texto con marcas en línea. `ghost` = rango de la letra capital
+/// (se dibuja aparte). Devuelve si consumió la capital.
+#[allow(clippy::too_many_arguments)]
+fn push_inline(
+    job: &mut LayoutJob,
+    off: usize,
+    s: &str,
+    base: &TextFormat,
+    mark: &TextFormat,
+    apply: &dyn Fn(&TextFormat, md::Style) -> TextFormat,
+    mut lead: f32,
+    ghost: Option<Range<usize>>,
+) -> bool {
+    let mut used = false;
+    let mut sec = |job: &mut LayoutJob, r: Range<usize>, f: TextFormat| {
+        if !r.is_empty() {
+            push(job, r, f, std::mem::take(&mut lead));
+        }
+    };
+    for p in md::inline(s) {
+        let r = off + p.range.start..off + p.range.end;
+        if p.marker {
+            sec(job, r, mark.clone());
+            continue;
+        }
+        let fmt = apply(base, p.style);
+        match &ghost {
+            Some(g) if !used && r.start <= g.start && g.end <= r.end => {
+                used = true;
+                let mut gf = fmt.clone();
+                gf.color = Color32::TRANSPARENT;
+                sec(job, r.start..g.start, fmt.clone());
+                sec(job, g.clone(), gf);
+                sec(job, g.end..r.end, fmt);
+            }
+            _ => sec(job, r, fmt),
+        }
+    }
+    used
+}
+
+/// Negrita sintética: duplica, corrida `dx`, los triángulos con el color marca.
+fn embolden(rows: &mut [Row], tag: Color32, ink: Color32, dx: f32) {
+    for row in rows {
+        let mesh = &mut row.visuals.mesh;
+        let base = mesh.vertices.len() as u32;
+        let mut extra_v = Vec::new();
+        let mut extra_i = Vec::new();
+        for tri in mesh.indices.chunks_exact(3) {
+            if tri.iter().all(|&i| mesh.vertices[i as usize].color == tag) {
+                for &i in tri {
+                    let mut v = mesh.vertices[i as usize];
+                    v.pos.x += dx;
+                    v.color = ink;
+                    extra_i.push(base + extra_v.len() as u32);
+                    extra_v.push(v);
+                }
+            }
+        }
+        if extra_v.is_empty() {
+            continue;
+        }
+        for v in &mut mesh.vertices {
+            if v.color == tag {
+                v.color = ink;
+            }
+        }
+        mesh.vertices.extend(extra_v);
+        mesh.indices.extend(extra_i);
+    }
+}
+
+/// Pinta las decoraciones markdown sobre la galley ya dibujada.
+pub fn paint_md_decos(
+    ui: &Ui,
+    galley: &Galley,
+    origin: Pos2,
+    decos: &[Deco],
+    ink: Color32,
+    text_w: f32,
+) {
+    if decos.is_empty() {
+        return;
+    }
+    let p = ui.painter();
+    let faint = ink.gamma_multiply(0.35);
+    let r = |c: usize| {
+        galley
+            .pos_from_ccursor(egui::text::CCursor::new(c))
+            .translate(origin.to_vec2())
+    };
+    for d in decos {
+        match *d {
+            Deco::Rule { ch } => {
+                let y = r(ch).center().y;
+                p.hline(origin.x..=origin.x + text_w, y, Stroke::new(1.2_f32, faint));
+            }
+            Deco::Quote { start, end, depth, step } => {
+                let (top, bot) = (r(start).top(), r(end).bottom());
+                for k in 0..depth {
+                    let x = origin.x + k as f32 * step + step * 0.2;
+                    p.rect_filled(
+                        Rect::from_min_max(pos2(x, top), pos2(x + 3.0, bot)),
+                        1.0,
+                        ink.gamma_multiply(0.3),
+                    );
+                }
+            }
+            Deco::Bullet { ch, radius } => {
+                let (a, b) = (r(ch), r(ch + 1));
+                let c = pos2((a.left() + b.left()) * 0.5, a.center().y);
+                p.circle_filled(c, radius, ink);
+            }
+            Deco::HLine { ch, below, x0, x1 } => {
+                let rr = r(ch);
+                let y = if below { rr.bottom() } else { rr.top() };
+                p.hline(origin.x + x0..=origin.x + x1, y, Stroke::new(1.0_f32, faint));
+            }
+        }
+    }
+}
+
 /// Devuelve el texto maquetado, el número de páginas, las imágenes de recursos
 /// colocadas y la imagen flotante si hay una.
 pub fn layout(
@@ -415,26 +573,156 @@ pub fn layout(
         ..Default::default()
     };
     let line_w = zoom.max(0.5);
-    let styled = |fl: Flags| {
-        let mut t = style.clone();
-        if fl.bold {
-            t.font_id = bold.clone();
+    let fake_bold = bold == font;
+    let bold_tag = Color32::from_rgba_premultiplied(ink.r() ^ 1, ink.g(), ink.b(), ink.a());
+    let hide = TextFormat {
+        font_id: FontId::new(0.5, font.family.clone()),
+        color: Color32::TRANSPARENT,
+        ..Default::default()
+    };
+    let dim = |base: &TextFormat| TextFormat {
+        color: ink.gamma_multiply(0.3),
+        background: Color32::TRANSPARENT,
+        ..base.clone()
+    };
+    let apply = |base: &TextFormat, st: md::Style| {
+        let mut t = base.clone();
+        if st.bold {
+            t.font_id = FontId::new(base.font_id.size, bold.family.clone());
+            if fake_bold && t.color == ink {
+                t.color = bold_tag;
+            }
         }
-        t.italics = fl.italic;
-        if fl.underline {
+        if st.italic {
+            t.italics = true;
+        }
+        if st.underline {
             t.underline = Stroke::new(line_w, ink);
         }
-        if fl.strike {
+        if st.strike {
             t.strikethrough = Stroke::new(line_w, ink);
+        }
+        if st.code {
+            t.font_id = FontId::monospace(base.font_id.size * 0.9);
+            t.background = ink.gamma_multiply(0.08);
+            if t.color == bold_tag {
+                t.color = ink;
+            }
         }
         t
     };
+    let heading_base = |level: u8| {
+        let size = font.size * heading_scale(level);
+        TextFormat {
+            line_height: Some(size * f.line_spacing),
+            extra_letter_spacing: f.letter_spacing * zoom,
+            font_id: FontId::new(size, bold.family.clone()),
+            color: if fake_bold { bold_tag } else { ink },
+            ..Default::default()
+        }
+    };
+    let quote_base = TextFormat {
+        color: ink.gamma_multiply(0.8),
+        ..style.clone()
+    };
+    let header_base = apply(&style, md::Style { bold: true, ..Default::default() });
+    let step = font.size * 1.1;
+    let pad = font.size * 0.5;
+    let measure =
+        |s: &str, fid: FontId| ui.fonts(|fo| fo.layout_no_wrap(s.to_owned(), fid, ink).size().x);
+    let pipe_w = measure("|", font.clone());
+    let pipe_fmt = TextFormat {
+        color: ink.gamma_multiply(0.35),
+        ..style.clone()
+    };
+
+    let active = ACTIVE.with(|a| a.get());
+    let mut decos: Vec<Deco> = Vec::new();
+
+    let lines: Vec<&str> = text.split_inclusive('\n').collect();
+    let infos: Vec<md::Prefix> = lines
+        .iter()
+        .map(|l| md::prefix(split_marker(l.trim_end_matches('\n')).1))
+        .collect();
+    let mut char_starts = Vec::with_capacity(lines.len());
+    let mut line_active = Vec::with_capacity(lines.len());
+    {
+        let mut c = 0usize;
+        for l in &lines {
+            let body_chars = l.trim_end_matches('\n').chars().count();
+            char_starts.push(c);
+            line_active.push(active.is_some_and(|(a, b)| a <= c + body_chars && b >= c));
+            c += l.chars().count();
+        }
+    }
+
+    struct TableInfo {
+        col_x: Vec<f32>,
+        width: f32,
+        cells_w: Vec<Vec<f32>>,
+        first: usize,
+        header: bool,
+    }
+    let is_table = |b: md::Block| matches!(b, md::Block::Table | md::Block::TableSep);
+    let mut table_of: Vec<Option<usize>> = vec![None; lines.len()];
+    let mut tables: Vec<TableInfo> = Vec::new();
+    let mut li = 0usize;
+    while li < lines.len() {
+        if !is_table(infos[li].block) {
+            li += 1;
+            continue;
+        }
+        let j0 = li;
+        while li < lines.len() && is_table(infos[li].block) {
+            li += 1;
+        }
+        let any_active = (j0..li).any(|k| line_active[k]);
+        for k in j0..li {
+            line_active[k] = any_active;
+        }
+        if any_active {
+            continue;
+        }
+        let header = li - j0 >= 2 && infos[j0 + 1].block == md::Block::TableSep;
+        let mut maxw: Vec<f32> = Vec::new();
+        let mut cells_w = Vec::new();
+        for k in j0..li {
+            let rest = split_marker(lines[k].trim_end_matches('\n')).1;
+            let mut ws = Vec::new();
+            if infos[k].block == md::Block::Table {
+                let fid = if header && k == j0 {
+                    header_base.font_id.clone()
+                } else {
+                    font.clone()
+                };
+                for (ci, c) in md::table_cells(rest).into_iter().enumerate() {
+                    let w = measure(&md::plain(&rest[c]), fid.clone());
+                    if maxw.len() <= ci {
+                        maxw.push(0.0);
+                    }
+                    maxw[ci] = maxw[ci].max(w);
+                    ws.push(w);
+                }
+            }
+            cells_w.push(ws);
+        }
+        let mut col_x = vec![0.0f32];
+        for w in &maxw {
+            let last = *col_x.last().unwrap_or(&0.0);
+            col_x.push(last + pipe_w + 2.0 * pad + w);
+        }
+        let width = col_x.last().copied().unwrap_or(0.0) + pipe_w;
+        for k in j0..li {
+            table_of[k] = Some(tables.len());
+        }
+        tables.push(TableInfo { col_x, width, cells_w, first: j0, header });
+    }
 
     let mut paragraphs: Vec<Paragraph> = Vec::new();
     let mut byte_cursor = 0usize;
     let mut cap_hidden = false;
 
-    for (pi_line, line) in text.split_inclusive('\n').enumerate() {
+    for (pi_line, line) in lines.iter().copied().enumerate() {
         let line_start_byte = byte_cursor;
         byte_cursor += line.len();
 
@@ -444,7 +732,15 @@ pub fn layout(
         let resource =
             parse_resource_line(body).map(|(alt, file)| (alt.to_owned(), file.to_owned()));
         let is_special = page_break || resource.is_some();
-        let align = marker.unwrap_or(f.alignment);
+        let info = infos[pi_line];
+        let block = if is_special { md::Block::Plain } else { info.block };
+        let act = line_active[pi_line];
+        let cs = char_starts[pi_line];
+        let char_at = |b: usize| cs + body[..b.min(body.len())].chars().count();
+        let mut align = marker.unwrap_or(f.alignment);
+        if matches!(block, md::Block::Table | md::Block::TableSep | md::Block::Rule) {
+            align = Alignment::Left;
+        }
 
         let has_dc_here = !cap_hidden
             && pi_line == 0
@@ -455,11 +751,12 @@ pub fn layout(
 
         let indent = f.auto_indent
             && !is_special
+            && block == md::Block::Plain
             && !has_dc_here
             && matches!(align, Alignment::Left | Alignment::Justify)
             && !rest.is_empty()
             && !rest.starts_with(char::is_whitespace);
-        let mut leading = if indent {
+        let leading = if indent {
             f.paragraph_indent * m.scale
         } else {
             0.0
@@ -468,6 +765,7 @@ pub fn layout(
         let rest_start = body.len() - rest.len();
         let rest_end = body.len();
         let end = line.len();
+        let r0 = rest_start;
 
         let mut job = LayoutJob {
             text: line.to_owned(),
@@ -475,66 +773,176 @@ pub fn layout(
         };
         job.wrap.max_width = m.text_w;
 
-        let mut push_sec = |range: Range<usize>, format: TextFormat| {
-            if range.is_empty() {
-                return;
-            }
-            job.sections.push(LayoutSection {
-                leading_space: std::mem::take(&mut leading),
-                byte_range: range,
-                format,
-            });
+        let base: TextFormat = match block {
+            md::Block::Heading(l) => heading_base(l),
+            md::Block::Quote(_) => quote_base.clone(),
+            _ => style.clone(),
         };
+        let mark = if act { dim(&base) } else { hide.clone() };
+        let mut newline_fmt = style.clone();
+        if let md::Block::Heading(_) = block {
+            newline_fmt = dim(&base);
+        }
 
         if is_special {
-            push_sec(0..rest_end, hidden_line.clone());
+            push(&mut job, 0..rest_end, hidden_line.clone(), 0.0);
+            newline_fmt = hidden_line.clone();
         } else {
-            push_sec(0..rest_start, faded.clone());
-            let dc_local_range = if !cap_hidden {
-                drop_cap
-                    .as_ref()
-                    .and_then(|dc| dc.char_byte_range.as_ref())
-                    .and_then(|r| {
-                        if r.start >= line_start_byte + rest_start
-                            && r.end <= line_start_byte + rest_end
-                        {
-                            Some((r.start - line_start_byte)..(r.end - line_start_byte))
-                        } else {
-                            None
+            push(
+                &mut job,
+                0..rest_start,
+                if act { faded.clone() } else { hide.clone() },
+                0.0,
+            );
+            match block {
+                md::Block::Heading(_) | md::Block::Quote(_) => {
+                    let mk = (r0 + info.marker).min(rest_end);
+                    push(&mut job, r0..mk, mark.clone(), 0.0);
+                    let lead = match block {
+                        md::Block::Quote(d) if !act => d as f32 * step,
+                        _ => 0.0,
+                    };
+                    push_inline(&mut job, mk, &body[mk..rest_end], &base, &mark, &apply, lead, None);
+                    if let md::Block::Quote(d) = block {
+                        if !act {
+                            decos.push(Deco::Quote {
+                                start: char_at(r0),
+                                end: char_at(rest_end),
+                                depth: d,
+                                step,
+                            });
                         }
-                    })
-            } else {
-                None
-            };
-
-            for sp in inline_spans(rest) {
-                let r = rest_start + sp.range.start..rest_start + sp.range.end;
-                if sp.marker {
-                    push_sec(r, faded.clone());
-                } else if let Some(ref dc_r) = dc_local_range {
-                    if r.start <= dc_r.start && dc_r.end <= r.end {
-                        cap_hidden = true;
-                        let mut ghost = styled(sp.flags);
-                        ghost.color = Color32::TRANSPARENT;
-                        push_sec(r.start..dc_r.start, styled(sp.flags));
-                        push_sec(dc_r.clone(), ghost);
-                        push_sec(dc_r.end..r.end, styled(sp.flags));
-                    } else {
-                        push_sec(r, styled(sp.flags));
                     }
-                } else {
-                    push_sec(r, styled(sp.flags));
+                }
+                md::Block::Rule => {
+                    if act {
+                        push(&mut job, r0..rest_end, dim(&base), 0.0);
+                    } else {
+                        push(&mut job, r0..rest_end, hide.clone(), 0.0);
+                        decos.push(Deco::Rule { ch: char_at(r0) });
+                    }
+                }
+                md::Block::Bullet { indent: lvl } | md::Block::Ordered { indent: lvl } => {
+                    let sp = r0 + info.lead;
+                    let mk = (r0 + info.marker).min(rest_end);
+                    let lead_px = (lvl as f32 + 0.6) * step;
+                    if act {
+                        push(&mut job, r0..mk, mark.clone(), 0.0);
+                    } else {
+                        push(&mut job, r0..sp, hide.clone(), 0.0);
+                        if matches!(block, md::Block::Bullet { .. }) {
+                            let mut ghost = base.clone();
+                            ghost.color = Color32::TRANSPARENT;
+                            push(&mut job, sp..mk, ghost, lead_px);
+                            decos.push(Deco::Bullet {
+                                ch: char_at(sp),
+                                radius: font.size * 0.13,
+                            });
+                        } else {
+                            push(&mut job, sp..mk, base.clone(), lead_px);
+                        }
+                    }
+                    push_inline(&mut job, mk, &body[mk..rest_end], &base, &mark, &apply, 0.0, None);
+                }
+                md::Block::Table | md::Block::TableSep => match table_of[pi_line] {
+                    None => {
+                        push_inline(&mut job, r0, rest, &base, &mark, &apply, 0.0, None);
+                    }
+                    Some(ti) => {
+                        let tb = &tables[ti];
+                        let row_i = pi_line - tb.first;
+                        if block == md::Block::TableSep {
+                            push(&mut job, r0..rest_end, hidden_line.clone(), 0.0);
+                            newline_fmt = hidden_line.clone();
+                            decos.push(Deco::HLine {
+                                ch: char_at(r0),
+                                below: false,
+                                x0: 0.0,
+                                x1: tb.width,
+                            });
+                        } else {
+                            let cbase = if tb.header && row_i == 0 {
+                                header_base.clone()
+                            } else {
+                                base.clone()
+                            };
+                            let ws = &tb.cells_w[row_i];
+                            let ps = md::pipes(rest);
+                            let mut cur = 0.0f32;
+                            let emit_cell =
+                                |job: &mut LayoutJob, cur: &mut f32, a: usize, b: usize, ci: usize| {
+                                    let seg = &rest[a..b];
+                                    let ts = seg.len() - seg.trim_start().len();
+                                    let te = seg.trim_end().len();
+                                    if te <= ts {
+                                        push(job, r0 + a..r0 + b, hide.clone(), 0.0);
+                                        return;
+                                    }
+                                    push(job, r0 + a..r0 + a + ts, hide.clone(), 0.0);
+                                    push_inline(
+                                        job,
+                                        r0 + a + ts,
+                                        &seg[ts..te],
+                                        &cbase,
+                                        &hide,
+                                        &apply,
+                                        pad,
+                                        None,
+                                    );
+                                    *cur += pad + ws.get(ci).copied().unwrap_or(0.0);
+                                    push(job, r0 + a + te..r0 + b, hide.clone(), 0.0);
+                                };
+                            let mut last = 0usize;
+                            for (j, &p) in ps.iter().enumerate() {
+                                if j == 0 {
+                                    push(&mut job, r0..r0 + p, hide.clone(), 0.0);
+                                } else {
+                                    emit_cell(&mut job, &mut cur, last, p, j - 1);
+                                }
+                                let x = tb.col_x.get(j).copied().unwrap_or(cur).max(cur);
+                                push(&mut job, r0 + p..r0 + p + 1, pipe_fmt.clone(), x - cur);
+                                cur = x + pipe_w;
+                                last = p + 1;
+                            }
+                            if last < rest.len() {
+                                emit_cell(&mut job, &mut cur, last, rest.len(), ps.len().saturating_sub(1));
+                            }
+                            if row_i == 0 {
+                                decos.push(Deco::HLine { ch: char_at(r0), below: false, x0: 0.0, x1: tb.width });
+                            }
+                            decos.push(Deco::HLine { ch: char_at(r0), below: true, x0: 0.0, x1: tb.width });
+                        }
+                    }
+                },
+                md::Block::Plain => {
+                    let dc_local_range = if !cap_hidden {
+                        drop_cap
+                            .as_ref()
+                            .and_then(|dc| dc.char_byte_range.as_ref())
+                            .and_then(|r| {
+                                if r.start >= line_start_byte + rest_start
+                                    && r.end <= line_start_byte + rest_end
+                                {
+                                    Some((r.start - line_start_byte)..(r.end - line_start_byte))
+                                } else {
+                                    None
+                                }
+                            })
+                    } else {
+                        None
+                    };
+                    if push_inline(&mut job, r0, rest, &base, &mark, &apply, 0.0, dc_local_range) {
+                        cap_hidden = true;
+                    }
                 }
             }
         }
-        push_sec(
-            rest_end..end,
-            if is_special {
-                hidden_line.clone()
-            } else {
-                style.clone()
-            },
-        );
+        push(&mut job, rest_end..end, newline_fmt, 0.0);
+        if leading > 0.0 {
+            if let Some(s0) = job.sections.first_mut() {
+                s0.leading_space += leading;
+            }
+        }
 
         paragraphs.push(Paragraph {
             align,
@@ -798,6 +1206,11 @@ pub fn layout(
     let pages = page + 1;
     let height = page as f32 * stride + m.text_h;
     let rect = Rect::from_min_max(pos2(0.0, 0.0), pos2(m.text_w, height));
+    if fake_bold {
+        embolden(&mut rows, bold_tag, ink, (font.size * 0.045).max(0.35));
+    }
+    DECOS.with(|d| *d.borrow_mut() = decos);
+
     let mesh_bounds = rows
         .iter()
         .fold(Rect::NOTHING, |r, row| r.union(row.visuals.mesh_bounds));

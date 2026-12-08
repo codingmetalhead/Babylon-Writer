@@ -167,9 +167,12 @@ pub fn show(ctx: &Context, _doc: &Document, view: &mut ViewSettings, a: &mut Act
                         ui.checkbox(&mut view.show_panel, tr.menu_show_panel);
                         ui.checkbox(&mut view.show_notes, tr.menu_notes);
                         ui.checkbox(&mut view.show_notes_on_page, tr.menu_notes_on_page);
+                        #[cfg(all(feature = "ai-assistant", not(target_arch = "wasm32")))]
+                        crate::ai::menu_entry(ui);
+                        ui.separator();
+                        a.find_replace |= item(ui, tr.menu_find, "Ctrl+H");
                         ui.separator();
                         ui.checkbox(&mut view.show_margins, tr.menu_margins);
-                        ui.checkbox(&mut view.drop_cap, tr.menu_drop_cap);
                         a.toggle_focus |= item(ui, tr.menu_focus_mode, "F11");
                         ui.separator();
                         let pages_label = match lang {

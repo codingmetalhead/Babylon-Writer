@@ -4,7 +4,6 @@ use crate::{
     app::NovelEditor,
     document::Document,
     i18n::Translations,
-    novel_format::is_novel_path,
     settings::{
         character_sheet_template, default_categories, worldbuilding_template, ChapterItem,
         ChapterKind, OpenTab, StartScreen, WorkbenchEntry, WorkbenchSection,
@@ -71,40 +70,8 @@ fn short_path_label(path: &PathBuf) -> String {
 
 impl NovelEditor {
     fn open_recent_entry(&mut self, path: PathBuf) {
-        if is_novel_path(&path) {
-            // `load_novel_project` fija la ruta y el nombre del proyecto, así
-            // "Guardar" escribe en este mismo archivo y no en otro.
-            #[cfg(not(target_arch = "wasm32"))]
-            match self.doc.load_novel_project(path.clone()) {
-                Ok(data) => {
-                    self.push_recent(path);
-                    self.apply_project_data(data);
-                    self.view.start_screen = StartScreen::Editor;
-                }
-                Err(e) => {
-                    self.doc.status = format!("No se pudo abrir .novel: {e}");
-                }
-            }
-            #[cfg(target_arch = "wasm32")]
-            let _ = path;
-        } else {
-            self.push_recent(path.clone());
-            self.doc.open_path(path);
-            self.reset_project_sections();
-            let title = self.doc.format.header.clone();
-            self.view
-                .chapters
-                .push(ChapterItem::new(1, title, self.doc.text.clone()));
-            self.view.open_tabs.push(OpenTab {
-                section: WorkbenchSection::Story,
-                index: 0,
-            });
-            self.view.active_section = Some(WorkbenchSection::Story);
-            self.view.active_index = Some(0);
-            self.view.workspace_empty = false;
-            self.view.has_pages = true;
-            self.view.start_screen = StartScreen::Editor;
-        }
+        // Misma ruta que Abrir / argv / arrastre: guarda el path para Ctrl+S.
+        let _ = self.open_from_path(path);
     }
 
     fn create_project_from_template(&mut self, template: ProjectTemplate, raw_name: &str) {
@@ -331,6 +298,7 @@ impl NovelEditor {
                                                             {
                                                                 self.push_recent(path);
                                                                 self.apply_project_data(data);
+                                                                self.ensure_named_project();
                                                                 self.view.start_screen =
                                                                     StartScreen::Editor;
                                                             }

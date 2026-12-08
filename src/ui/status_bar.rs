@@ -8,6 +8,17 @@ use eframe::egui::{self, Context, Frame, Slider};
 /// Cuánto tiempo se muestra un mensaje de estado antes de vaciarse.
 const STATUS_TTL: f64 = 6.0;
 
+/// Estado del resumen en segundo plano del asistente (vacío si no hay trabajo o sin la feature).
+#[cfg(all(feature = "ai-assistant", not(target_arch = "wasm32")))]
+fn ai_status() -> Option<String> {
+    crate::ai::status_text()
+}
+
+#[cfg(not(all(feature = "ai-assistant", not(target_arch = "wasm32"))))]
+fn ai_status() -> Option<String> {
+    None
+}
+
 pub fn show(ctx: &Context, doc: &mut Document, view: &mut ViewSettings, pages: usize) {
     // El estado es efímero: si no cambia, se borra solo pasado un rato.
     let now = ctx.input(|i| i.time);
@@ -66,6 +77,23 @@ pub fn show(ctx: &Context, doc: &mut Document, view: &mut ViewSettings, pages: u
                         if !doc.status.is_empty() && ui.available_width() > 540.0 {
                             ui.separator();
                             ui.label(doc.status.as_str());
+                        }
+                        if let Some(t) = ai_status() {
+                            if ui.available_width() > 540.0 {
+                                ui.separator();
+                                ui.label(t);
+                            }
+                        }
+                        if view.show_fps {
+                            let (fps, layout_ms) = ctx
+                                .data(|d| d.get_temp::<(f32, f32)>(egui::Id::new("perf_stats")))
+                                .unwrap_or((0.0, 0.0));
+                            ui.separator();
+                            if layout_ms > 0.05 {
+                                ui.label(format!("FPS {fps:.0}  layout {layout_ms:.1} ms"));
+                            } else {
+                                ui.label(format!("FPS {fps:.0}"));
+                            }
                         }
 
                         let combo_w = if ui.available_width() < 640.0 {

@@ -49,12 +49,25 @@ pub struct NovelProjectData {
     pub book_cover: Option<String>,
     #[serde(default)]
     pub book_back_cover: Option<String>,
+    /// Mapa de cartografía del proyecto (opcional para `.novel` antiguos).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cartography: Option<crate::cartography::CartographyMap>,
+    /// Todos los mapas del proyecto (mesa de trabajo de cartografía). Los
+    /// `.novel` con un solo mapa (`cartography`) se migran al abrir.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub maps: Vec<crate::cartography::MapEntry>,
     /// Papelera. `default` mantiene compatibles los `.novel` antiguos.
     #[serde(default)]
     pub trash: Vec<TrashedItem>,
     pub open_tabs: Vec<OpenTab>,
     pub active_section: Option<WorkbenchSection>,
     pub active_index: Option<usize>,
+    /// Seccion oculta del asistente (resumenes por documento, de primero a ultimo).
+    /// Opaca para el editor: nunca se muestra, exporta ni busca; solo la lee el modulo `ai`.
+    /// `default` + `skip_serializing_if`: los `.novel` viejos cargan sin ella y las versiones
+    /// viejas de la app la ignoran.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ai_summaries: Option<serde_json::Value>,
 }
 
 pub fn ensure_novel_extension(path: PathBuf) -> PathBuf {
@@ -127,9 +140,13 @@ pub fn read_novel_file(path: &Path) -> io::Result<NovelProjectData> {
 }
 
 pub fn write_novel_file(path: &Path, data: &NovelProjectData) -> io::Result<()> {
-    let encoded = encode_novel_bytes(data)?;
-    // Escritura atómica: primero el temporal y luego reemplazo, para que un
-    // cierre inesperado no deje el .novel truncado.
+    write_novel_encoded(path, &encode_novel_bytes(data)?)
+}
+
+/// Escritura atómica de un .novel ya codificado (tmp + rename).
+pub fn write_novel_encoded(path: &Path, encoded: &[u8]) -> io::Result<()> {
+    // Primero el temporal y luego reemplazo, para que un cierre inesperado
+    // no deje el .novel truncado.
     let file_name = path
         .file_name()
         .and_then(|n| n.to_str())
@@ -149,4 +166,77 @@ pub fn write_novel_file(path: &Path, data: &NovelProjectData) -> io::Result<()> 
         }
     }
     Ok(())
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::settings::{ChapterItem, OpenTab, PageFormat, WorkbenchSection};
+    use serde_json::json;
+
+    fn sample() -> NovelProjectData {
+        NovelProjectData {
+            version: NOVEL_FORMAT_VERSION,
+            project_name: "Prueba".into(),
+            format: PageFormat::default(),
+            chapters: vec![ChapterItem::new(1, "Uno".into(), "Texto del capitulo.".into())],
+            characters: Vec::new(),
+            worldbuilding: Vec::new(),
+            drafts: Vec::new(),
+            outline: Vec::new(),
+            notes: Vec::new(),
+            categories: legacy_categories(),
+            sticky_notes: Vec::new(),
+            resources: Vec::new(),
+            book_author: String::new(),
+            book_synopsis: String::new(),
+            book_tagline: String::new(),
+            book_publisher: String::new(),
+            book_year: String::new(),
+            book_cover: None,
+            book_back_cover: None,
+            cartography: None,
+            maps: Vec::new(),
+            trash: Vec::new(),
+            open_tabs: vec![OpenTab { section: WorkbenchSection::Story, index: 0 }],
+            active_section: Some(WorkbenchSection::Story),
+            active_index: Some(0),
+            ai_summaries: None,
+        }
+    }
+
+    #[test]
+    fn novel_with_summaries_roundtrips_through_bytes_and_file() {
+        let mut d = sample();
+        let side = json!({"version": 1, "docs": [{"id": "story:0", "order": 0, "title": "Uno",
+            "hash": 7, "pipeline_version": 3, "model": "qwen3:8b", "summary": {"merged": "corto"}}]});
+        d.ai_summaries = Some(side.clone());
+        let back = decode_novel_bytes(&encode_novel_bytes(&d).unwrap()).unwrap();
+        assert_eq!(back.ai_summaries, Some(side.clone()));
+        assert_eq!(back.chapters[0].text, "Texto del capitulo.", "el texto no se toca");
+
+        let dir = std::env::temp_dir().join(format!("bbl_sidecar_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("p.novel");
+        write_novel_file(&path, &d).unwrap();
+        assert_eq!(read_novel_file(&path).unwrap().ai_summaries, Some(side));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn old_novel_without_the_section_loads_and_does_not_write_it() {
+        let bytes = encode_novel_bytes(&sample()).unwrap();
+        let payload = String::from_utf8_lossy(&bytes[20..]).into_owned();
+        assert!(!payload.contains("ai_summaries"), "sin resumenes no se escribe el campo");
+        assert!(decode_novel_bytes(&bytes).unwrap().ai_summaries.is_none());
+        // Un archivo hecho por una version futura, con campos que esta no conoce, tambien carga.
+        let mut v = serde_json::to_value(sample()).unwrap();
+        v["campo_futuro"] = json!({"a": 1});
+        let raw = serde_json::to_vec(&v).unwrap();
+        let mut out = Vec::new();
+        out.extend_from_slice(NOVEL_MAGIC);
+        out.extend_from_slice(&NOVEL_FORMAT_VERSION.to_le_bytes());
+        out.extend_from_slice(&(raw.len() as u64).to_le_bytes());
+        out.extend_from_slice(&raw);
+        assert!(decode_novel_bytes(&out).is_ok());
+    }
 }

@@ -41,6 +41,8 @@ pub(super) fn text_section(
     changed |= ui
         .add(Slider::new(&mut f.paragraph_indent, 0.0..=25.0).text(tr.text_indent))
         .changed();
+    // La letra capital pertenece al formato de este archivo.
+    changed |= ui.checkbox(&mut f.drop_cap, tr.menu_drop_cap).changed();
     ui.horizontal(|ui| {
         ui.label(tr.text_alignment);
         changed |= align_combo(ui, "align", &mut f.alignment, &Alignment::ALL, lang);

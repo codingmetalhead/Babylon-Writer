@@ -1,4 +1,4 @@
-use crate::{i18n::Language, theme::Palette};
+use crate::{i18n::Language, theme::{FramePace, Palette}};
 use egui_remixicon::icons;
 use eframe::egui::{pos2, vec2, Color32, FontFamily, FontId, Modifiers, Pos2, Vec2};
 use serde::{Deserialize, Serialize};
@@ -51,6 +51,8 @@ pub enum ViewMode {
     Preview,
     /// Rejilla con todas las páginas del documento en orden de lectura.
     Pages,
+    /// Editor de mapas de fantasía sobre pergamino.
+    Cartography,
 }
 
 impl ViewMode {
@@ -121,13 +123,9 @@ pub fn default_categories() -> Vec<WorkbenchSection> {
 }
 
 /// Categorías de los proyectos antiguos que aún no guardaban la lista.
+/// Ahora todas las categorías están siempre visibles.
 pub fn legacy_categories() -> Vec<WorkbenchSection> {
-    vec![
-        WorkbenchSection::Story,
-        WorkbenchSection::Characters,
-        WorkbenchSection::Worldbuilding,
-        WorkbenchSection::Resources,
-    ]
+    CREATABLE_SECTIONS.to_vec()
 }
 
 impl WorkbenchSection {
@@ -422,6 +420,9 @@ pub struct StickyNote {
     pub note_y: f32,
     /// Profundidad: a mayor valor, más al frente.
     pub depth: f32,
+    /// Nota general del archivo (sin cita; se muestra arriba en el panel de notas).
+    #[serde(default)]
+    pub general: bool,
 }
 
 impl StickyNote {
@@ -815,6 +816,10 @@ pub struct PageFormat {
     pub letter_spacing: f32,
     pub paragraph_indent: f32, // mm, medida de la sangría de primera línea
     pub auto_indent: bool,     // si es false, la sangría solo sale al pulsar Tab
+    /// Letra capital grande en la primera página. Es parte del formato de este
+    /// archivo, no de la vista.
+    #[serde(default)]
+    pub drop_cap: bool,
     pub alignment: Alignment,
     pub valign: VAlign,
     // Zonas de la hoja: 1) cabecera/título, 2) banda bajo el título, 4) pie de página.
@@ -848,6 +853,7 @@ impl Default for PageFormat {
             letter_spacing: 0.0,
             paragraph_indent: 8.0,
             auto_indent: false,
+            drop_cap: false,
             alignment: Alignment::Left,
             valign: VAlign::Top,
             header: String::new(),
@@ -963,7 +969,6 @@ pub struct ViewSettings {
     pub paper: Paper,
     pub show_panel: bool,
     pub show_margins: bool,
-    pub drop_cap: bool,
     pub focus_mode: bool,
     // Panel de formato: acoplado a la derecha o flotando como ventana.
     pub panel_floating: bool,
@@ -1028,6 +1033,14 @@ pub struct ViewSettings {
     pub workbench_pos: Pos2,
     pub workbench_dragging: bool,
     pub workbench_grab: Vec2,
+    /// Mostrar FPS y tiempo de maquetación en la barra de estado.
+    pub show_fps: bool,
+    /// Ritmo de fotogramas. Se persiste en las preferencias.
+    pub frame_pace: FramePace,
+    /// Mapa de cartografía del proyecto.
+    pub cartography: crate::cartography::CartographyState,
+    /// Mapa abierto como vista previa en el espacio de trabajo (no cambia de pestaña).
+    pub preview_map: Option<usize>,
 }
 
 impl ViewSettings {
@@ -1048,7 +1061,6 @@ impl ViewSettings {
             paper: Paper::Cream,
             show_panel: true,
             show_margins: false,
-            drop_cap: false,
             focus_mode: false,
             panel_floating: false,
             panel_pos: pos2(200.0, 120.0),
@@ -1096,6 +1108,10 @@ impl ViewSettings {
             workbench_pos: pos2(70.0, 96.0),
             workbench_dragging: false,
             workbench_grab: vec2(70.0, 11.0),
+            show_fps: prefs.show_fps,
+            frame_pace: prefs.frame_pace,
+            cartography: Default::default(),
+            preview_map: None,
         };
 
         if initial_lang != prefs.language {
@@ -1521,6 +1537,8 @@ impl ViewSettings {
             palette: self.theme,
             check_updates: self.check_updates,
             ignored_update: self.ignored_update.clone(),
+            show_fps: self.show_fps,
+            frame_pace: self.frame_pace,
         }
         .save()
     }

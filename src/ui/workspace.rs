@@ -1,7 +1,9 @@
 use super::Actions;
+use super::cartography::art::{self as art, Icon};
 use crate::{
     document::Document,
-    settings::{OpenTab, SelectionCategory, ViewSettings, WorkbenchSection},
+    i18n::Language,
+    settings::{OpenTab, SelectionCategory, ViewMode, ViewSettings, WorkbenchSection},
     theme::color,
 };
 use eframe::egui::{self, Frame, Id, Pos2, Sense, Stroke, TextEdit, ViewportBuilder, ViewportId};
@@ -9,6 +11,8 @@ use eframe::egui::{self, Frame, Id, Pos2, Sense, Stroke, TextEdit, ViewportBuild
 #[derive(Default, Clone)]
 struct WorkspaceState {
     renaming_target: Option<(WorkbenchSection, usize)>,
+    /// Mapa de cartografia que se esta renombrando en la categoria Mundo.
+    renaming_map: Option<usize>,
     focus_rename_input: bool,
     rename_buf: String,
     /// Secciones plegadas por índice de `WorkbenchSection::idx`; el 7 es la papelera.
@@ -51,6 +55,7 @@ pub fn open_and_focus_tab(
     doc: &mut Document,
     view: &mut ViewSettings,
 ) {
+    view.preview_map = None;
     if section == WorkbenchSection::Resources {
         if idx < view.resources.len() {
             view.selected_resource = Some(idx);
@@ -426,6 +431,14 @@ fn rename_item(
 /// Cabecera de sección con texto no seleccionable, una flecha a la derecha
 /// para plegar o desplegar (solo si la sección tiene objetos) y, opcionalmente,
 /// botón "+". Devuelve (y del centro de la fila, si se pulsó "+").
+fn t3(lang: Language, es: &'static str, en: &'static str, pt: &'static str) -> &'static str {
+    match lang {
+        Language::Spanish => es,
+        Language::English => en,
+        Language::Portuguese => pt,
+    }
+}
+
 fn section_header(
     ui: &mut egui::Ui,
     text: &str,
@@ -433,16 +446,19 @@ fn section_header(
     with_plus: bool,
     collapsible: bool,
     collapsed: &mut bool,
-) -> (f32, bool) {
+) -> (f32, bool, egui::Response) {
     let mut center_y = 0.0;
     let mut plus = false;
+    let mut label_resp = None;
     ui.horizontal(|ui| {
         ui.add_space(18.0);
         let lbl = ui.add(
             egui::Label::new(egui::RichText::new(text).size(12.0).strong().color(muted))
-                .selectable(false),
+                .selectable(false)
+                .sense(Sense::click()),
         );
         center_y = lbl.rect.center().y;
+        label_resp = Some(lbl);
 
         if collapsible {
             let (rect, arrow) =
@@ -483,7 +499,7 @@ fn section_header(
             }
         }
     });
-    (center_y, plus)
+    (center_y, plus, label_resp.expect("cabecera"))
 }
 
 /// Lista de ítems de una sección con selección múltiple (solo dentro de la misma categoría).
@@ -520,8 +536,9 @@ fn item_list(
         ui.vertical(|ui| {
             for idx in 0..count {
                 let target = (section, idx);
-                let is_active =
-                    view.active_section == Some(section) && view.active_index == Some(idx);
+                let is_active = view.preview_map.is_none()
+                    && view.active_section == Some(section)
+                    && view.active_index == Some(idx);
                 // Si la selección vive en esta categoría manda ella; si no, se marca el ítem abierto.
                 let highlighted = if view.selection.owns(cat) {
                     view.selection.contains(cat, idx)
@@ -673,20 +690,47 @@ fn content(
     ui.add_space(4.0);
 
     // --- CATEGORÍAS VISIBLES ---
-    let categories = view.categories.clone();
-    for (pos, section) in categories.iter().copied().enumerate() {
+    // Todas las categorías están siempre presentes; el contenido de cada una
+    // depende de la plantilla o de lo que el usuario agregue.
+    for (pos, section) in crate::settings::CREATABLE_SECTIONS
+        .iter()
+        .copied()
+        .enumerate()
+    {
         if pos > 0 {
             ui.add_space(10.0);
         }
         let name = view.language.tower_section_name(section);
-        let (header_y, plus) = section_header(
+        let has_items = item_count(view, section) > 0
+            || (section == WorkbenchSection::Worldbuilding && !view.cartography.maps.is_empty());
+        let (header_y, plus, header) = section_header(
             ui,
             &format!("{} {}", section.icon(), name),
             muted,
             true,
-            item_count(view, section) > 0,
+            has_items,
             &mut state.collapsed[section.idx()],
         );
+        if section == WorkbenchSection::Worldbuilding {
+            header.context_menu(|ui| {
+                if ui
+                    .button(t3(view.language, "Nueva entrada", "New entry", "Nova entrada"))
+                    .clicked()
+                {
+                    actions.new_world_entry = true;
+                    ui.close_menu();
+                }
+                if ui
+                    .button(t3(view.language, "Nuevo mapa", "New map", "Novo mapa"))
+                    .clicked()
+                {
+                    view.view_mode = ViewMode::Cartography;
+                    view.cartography
+                        .open_new_map_dialog(t3(view.language, "Mapa", "Map", "Mapa"));
+                    ui.close_menu();
+                }
+            });
+        }
         if plus {
             match section {
                 WorkbenchSection::Story => actions.new_chapter = true,
@@ -727,34 +771,15 @@ fn content(
                 header_y,
                 spine_x + 11.0,
             );
+            if section == WorkbenchSection::Worldbuilding {
+                map_list(ui, doc, view, state, header_y, spine_x + 11.0);
+            }
         }
     }
 
-    // --- AÑADIR CATEGORÍA ---
-    ui.add_space(10.0);
-    ui.horizontal(|ui| {
-        ui.add_space(18.0);
-        ui.menu_button(format!("+ {}", tr.wb_add_category), |ui| {
-            for section in crate::settings::CREATABLE_SECTIONS {
-                if view.categories.contains(&section) {
-                    continue;
-                }
-                let label = format!(
-                    "{} {}",
-                    section.icon(),
-                    view.language.tower_section_name(section)
-                );
-                if ui.button(label).clicked() {
-                    view.categories.push(section);
-                    ui.close_menu();
-                }
-            }
-        });
-    });
-
     // --- 5. TRASH ---
     ui.add_space(10.0);
-    let (trash_y, _) = section_header(
+    let (trash_y, _, _) = section_header(
         ui,
         &format!("{} {}", egui_remixicon::icons::DELETE_BIN_LINE, tr.wb_trash),
         muted,
@@ -942,4 +967,119 @@ fn content(
     }
 
     switch_to
+}
+
+/// Mapas del `.novel` listados en la categoria Mundo / Worldbuilding.
+fn map_list(
+    ui: &mut egui::Ui,
+    doc: &mut Document,
+    view: &mut ViewSettings,
+    state: &mut WorkspaceState,
+    header_y: f32,
+    guide_x: f32,
+) {
+    let maps = view.cartography.world_map_titles();
+    if maps.is_empty() {
+        return;
+    }
+    let theme = view.theme;
+    let tr = view.language.tr();
+    let mut row_rects: Vec<egui::Rect> = Vec::new();
+    let input_id = Id::new("workspace_rename_map");
+
+    ui.horizontal(|ui| {
+        ui.add_space(26.0);
+        ui.vertical(|ui| {
+            for (idx, title) in maps {
+                let highlighted = view.preview_map == Some(idx);
+                if state.renaming_map == Some(idx) {
+                    let resp = ui.add(
+                        TextEdit::singleline(&mut state.rename_buf)
+                            .id(input_id)
+                            .desired_width(ui.available_width().max(60.0)),
+                    );
+                    if state.focus_rename_input {
+                        resp.request_focus();
+                        state.focus_rename_input = false;
+                    }
+                    let enter = ui.input(|i| i.key_pressed(egui::Key::Enter));
+                    let esc = ui.input(|i| i.key_pressed(egui::Key::Escape));
+                    if enter || resp.lost_focus() {
+                        let raw = state.rename_buf.clone();
+                        view.cartography.rename_map(idx, &raw);
+                        state.renaming_map = None;
+                        doc.dirty = true;
+                    } else if esc {
+                        state.renaming_map = None;
+                    }
+                    continue;
+                }
+                let row_w = ui.available_width().max(60.0);
+                let (rect, resp) = ui.allocate_exact_size(egui::vec2(row_w, 22.0), Sense::click());
+                row_rects.push(rect);
+                if highlighted || resp.hovered() {
+                    ui.painter().rect_filled(rect, 4.0, color(theme.active));
+                }
+                let icon_c = egui::pos2(rect.left() + 10.0, rect.center().y);
+                art::paint_icon(
+                    ui.painter(),
+                    Icon::Map,
+                    icon_c,
+                    14.0,
+                    if highlighted { color(theme.text) } else { color(theme.muted) },
+                );
+                ui.painter().text(
+                    egui::pos2(rect.left() + 22.0, rect.center().y),
+                    egui::Align2::LEFT_CENTER,
+                    title,
+                    egui::FontId::proportional(12.5),
+                    if highlighted { color(theme.text) } else { color(theme.muted) },
+                );
+                if resp.clicked() {
+                    view.preview_map = Some(idx);
+                }
+                if resp.double_clicked() {
+                    state.renaming_map = Some(idx);
+                    state.focus_rename_input = true;
+                    state.rename_buf = view
+                        .cartography
+                        .maps
+                        .get(idx)
+                        .map(|e| e.title.clone())
+                        .unwrap_or_default();
+                }
+                resp.context_menu(|ui| {
+                    if ui.button(tr.wb_rename).clicked() {
+                        state.renaming_map = Some(idx);
+                        state.focus_rename_input = true;
+                        state.rename_buf = view
+                            .cartography
+                            .maps
+                            .get(idx)
+                            .map(|e| e.title.clone())
+                            .unwrap_or_default();
+                        ui.close_menu();
+                    }
+                });
+            }
+        });
+    });
+
+    if let Some(first) = row_rects.first() {
+        let stroke = Stroke::new(1.0_f32, color(theme.border));
+        let bottom = row_rects.last().map_or(first.bottom(), |r| r.bottom());
+        ui.painter().line_segment(
+            [egui::pos2(guide_x, header_y), egui::pos2(guide_x, bottom)],
+            stroke,
+        );
+        for rect in &row_rects {
+            ui.painter().line_segment(
+                [
+                    egui::pos2(guide_x, rect.center().y),
+                    egui::pos2((guide_x + 11.0).min(rect.left() - 1.0), rect.center().y),
+                ],
+                stroke,
+            );
+        }
+    }
 }

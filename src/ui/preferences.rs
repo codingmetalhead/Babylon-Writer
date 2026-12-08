@@ -1,7 +1,11 @@
 //! Ventana de preferencias: colores de la interfaz, idioma y actualizaciones.
 
 use super::{close_on_click_outside, reset_click_outside_guard};
-use crate::{i18n::Language, settings::ViewSettings, theme::Palette};
+use crate::{
+    i18n::Language,
+    settings::ViewSettings,
+    theme::{FramePace, Palette},
+};
 use eframe::egui::{self, Context, Id, Window};
 
 pub fn show(ctx: &Context, view: &mut ViewSettings) {
@@ -12,6 +16,8 @@ pub fn show(ctx: &Context, view: &mut ViewSettings) {
     let before_theme = view.theme;
     let before_updates = view.check_updates;
     let before_lang = view.language;
+    let before_fps = view.show_fps;
+    let before_pace = view.frame_pace;
     let lang = view.language;
     let tr = lang.tr();
 
@@ -65,6 +71,30 @@ pub fn show(ctx: &Context, view: &mut ViewSettings) {
                         ui.end_row();
                     }
                 });
+            ui.separator();
+            ui.label(tr.pref_performance);
+            ui.checkbox(&mut view.show_fps, tr.pref_show_fps);
+            let pace_label = match view.frame_pace {
+                FramePace::Vsync => tr.pref_vsync,
+                FramePace::Cap60 => tr.pref_cap60,
+                FramePace::Cap120 => tr.pref_cap120,
+                FramePace::Uncapped => tr.pref_uncapped,
+            };
+            egui::ComboBox::from_id_salt("frame_pace")
+                .selected_text(pace_label)
+                .show_ui(ui, |ui| {
+                    for (pace, label) in [
+                        (FramePace::Vsync, tr.pref_vsync),
+                        (FramePace::Cap60, tr.pref_cap60),
+                        (FramePace::Cap120, tr.pref_cap120),
+                        (FramePace::Uncapped, tr.pref_uncapped),
+                    ] {
+                        ui.selectable_value(&mut view.frame_pace, pace, label);
+                    }
+                });
+            ui.label(tr.pref_frame_pace_hint);
+            #[cfg(all(feature = "ai-assistant", not(target_arch = "wasm32")))]
+            crate::ai::preferences_section(ui);
             if crate::platform::DESKTOP_UPDATES && !crate::channel::IS_DEV {
                 ui.separator();
                 ui.label(tr.pref_updates_section);
@@ -86,7 +116,11 @@ pub fn show(ctx: &Context, view: &mut ViewSettings) {
         view.theme.apply(ctx);
         view.theme_dirty = true;
     }
-    if view.check_updates != before_updates || view.language != before_lang {
+    if view.check_updates != before_updates
+        || view.language != before_lang
+        || view.show_fps != before_fps
+        || view.frame_pace != before_pace
+    {
         view.theme_dirty = true;
     }
     // Se guarda al soltar el ratón o al cerrar, no en cada paso del selector.

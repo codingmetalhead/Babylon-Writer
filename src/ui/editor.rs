@@ -10,9 +10,16 @@ use crate::{
 use eframe::egui::{
     self,
     text::{CCursor, CCursorRange},
-    Color32, Context, Id, Margin, Painter, Rect, Sense, Stroke, StrokeKind, TextEdit, UiBuilder,
+    Color32, Context, FontId, Galley, Id, Margin, Painter, Rect, Sense, Stroke, StrokeKind,
+    TextEdit, UiBuilder,
 };
-use std::{collections::HashMap, ops::Range};
+use std::{
+    collections::HashMap,
+    hash::{Hash, Hasher},
+    ops::Range,
+    sync::Arc,
+    time::Instant,
+};
 
 /// Holgura alrededor del texto para que el editor no recorte las letras
 /// que sobresalen un poco del margen (cursivas, comillas, espaciado entre letras).
@@ -198,8 +205,8 @@ pub(crate) fn is_undo_redo_frame(ui: &egui::Ui) -> bool {
                 modifiers,
                 ..
             } => {
-                matches!(key, egui::Key::Z | egui::Key::Y)
-                    && modifiers.matches_logically(egui::Modifiers::COMMAND)
+                let cmd = modifiers.command || modifiers.ctrl || modifiers.mac_cmd;
+                cmd && matches!(key, egui::Key::Z | egui::Key::Y)
             }
             _ => false,
         })
@@ -243,8 +250,34 @@ pub(crate) fn push_undo_point(ctx: &Context, id: Id, text: &str) {
     state.store(ctx, id);
 }
 
-fn push_editor_undo_point(ctx: &Context, text: &str, pane: usize) {
+pub(crate) fn push_editor_undo_point(ctx: &Context, text: &str, pane: usize) {
     push_undo_point(ctx, editor_id(pane), text);
+}
+
+/// Rehace un paso del historial del editor (Ctrl+Y / Ctrl+Shift+Z).
+pub(crate) fn try_editor_redo(ctx: &Context, doc: &mut Document, pane: usize) -> bool {
+    let id = editor_id(pane);
+    let Some(mut state) = TextEdit::load_state(ctx, id) else {
+        return false;
+    };
+    let range = state
+        .cursor
+        .char_range()
+        .unwrap_or_else(|| CCursorRange::two(CCursor::new(0), CCursor::new(0)));
+    let current = (range, doc.text.clone());
+    let mut undoer = state.undoer();
+    let Some((new_range, new_text)) = undoer.redo(&current).cloned() else {
+        state.set_undoer(undoer);
+        state.store(ctx, id);
+        return false;
+    };
+    state.set_undoer(undoer);
+    state.cursor.set_char_range(Some(new_range));
+    state.store(ctx, id);
+    ctx.memory_mut(|m| m.request_focus(id));
+    doc.text = new_text;
+    doc.dirty = true;
+    true
 }
 
 /// Carga (y cachea) la imagen destacada de la hoja.
@@ -431,21 +464,7 @@ fn underline_segments(galley: &eframe::egui::Galley, start: usize, end: usize) -
 /// Rango de caracteres que cubre el comentario. Si el texto cambió y el rango
 /// guardado ya no coincide, se busca la cita dentro del documento.
 fn note_char_range(text: &str, note: &StickyNote) -> Option<(usize, usize)> {
-    let len = text.chars().count();
-    if note.sel_end > note.sel_start && note.sel_end <= len {
-        let a = byte_at(text, note.sel_start);
-        let b = byte_at(text, note.sel_end);
-        if text[a..b].trim() == note.quote.trim() {
-            return Some((note.sel_start, note.sel_end));
-        }
-    }
-    let quote = note.quote.trim();
-    if quote.is_empty() {
-        return None;
-    }
-    let byte = text.find(quote)?;
-    let start = text[..byte].chars().count();
-    Some((start, start + quote.chars().count()))
+    crate::ui::notes::resolve_anchor(text, note)
 }
 
 /// Dibuja la textura cubriendo por completo `rect` (recorta lo que sobra).
@@ -463,7 +482,7 @@ fn paint_cover(painter: &Painter, texture: &egui::TextureHandle, rect: Rect) {
 }
 
 /// Selección actual en posiciones de carácter (inicio, fin).
-fn selection(ctx: &Context, text: &str, pane: usize) -> (usize, usize) {
+pub(crate) fn selection(ctx: &Context, text: &str, pane: usize) -> (usize, usize) {
     let len = text.chars().count();
     TextEdit::load_state(ctx, editor_id(pane))
         .and_then(|s| s.cursor.char_range())
@@ -508,7 +527,7 @@ fn effective_selection(ctx: &Context, text: &str, pane: usize) -> (usize, usize)
     }
 }
 
-fn set_selection(ctx: &Context, start: usize, end: usize, pane: usize) {
+pub(crate) fn set_selection(ctx: &Context, start: usize, end: usize, pane: usize) {
     let id = editor_id(pane);
     let mut state = TextEdit::load_state(ctx, id).unwrap_or_default();
     state.cursor.set_char_range(Some(CCursorRange::two(
@@ -519,7 +538,7 @@ fn set_selection(ctx: &Context, start: usize, end: usize, pane: usize) {
     ctx.memory_mut(|m| m.request_focus(id));
 }
 
-fn byte_at(text: &str, char_index: usize) -> usize {
+pub(crate) fn byte_at(text: &str, char_index: usize) -> usize {
     text.char_indices()
         .nth(char_index)
         .map_or(text.len(), |(b, _)| b)
@@ -765,7 +784,7 @@ fn draw_page_chrome(
     let band_font = f.font_id(&view.font_names, band_size);
     let title = doc.title();
 
-    if view.drop_cap && page == 0 {
+    if f.drop_cap && page == 0 {
         if let Some(ch) = first_letter_char(&doc.text) {
             let cap_size = (f.font_size * 2.8 * view.zoom).clamp(24.0, 140.0);
             let cap_font = f.bold_font_id(&view.font_names, cap_size);
@@ -915,6 +934,175 @@ fn draw_page_context_menu(
     }
 }
 
+const PERF_LAYOUT_MS_ID: &str = "perf_layout_ms";
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct EditorGalleyKey {
+    text_hash: u64,
+    format_hash: u64,
+    zoom_bits: u32,
+    font_hash: u64,
+    /// Líneas con el cursor o la selección. Si falta, los marcadores markdown
+    /// (`**`, `#`) y el caret quedan desfasados.
+    active_lines: Option<(usize, usize)>,
+    start_page: usize,
+    ink: u32,
+    illust_hash: u64,
+    drop_hash: u64,
+    res_dir_hash: u64,
+}
+
+#[derive(Clone)]
+struct EditorGalleyCache {
+    key: EditorGalleyKey,
+    galley: Arc<Galley>,
+    count: usize,
+    resource_placements: Vec<layout::ResourcePlacement>,
+    placed_image: Option<layout::PlacedImage>,
+    decos: Vec<layout::Deco>,
+}
+
+fn hash_text(s: &str) -> u64 {
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    s.hash(&mut h);
+    h.finish()
+}
+
+fn line_of_char(text: &str, ch: usize) -> usize {
+    text.chars().take(ch).filter(|&c| c == '\n').count()
+}
+
+fn active_markdown_lines(text: &str, sel: Option<(usize, usize)>) -> Option<(usize, usize)> {
+    let (a, b) = sel?;
+    Some((line_of_char(text, a.min(b)), line_of_char(text, a.max(b))))
+}
+
+fn hash_font(font: &FontId) -> u64 {
+    use eframe::egui::FontFamily;
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    match &font.family {
+        FontFamily::Name(n) => {
+            0u8.hash(&mut h);
+            n.hash(&mut h);
+        }
+        FontFamily::Proportional => 1u8.hash(&mut h),
+        FontFamily::Monospace => 2u8.hash(&mut h),
+    }
+    font.size.to_bits().hash(&mut h);
+    h.finish()
+}
+
+fn hash_format(f: &crate::settings::PageFormat) -> u64 {
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    f.illustration.hash(&mut h);
+    std::mem::discriminant(&f.image_placement).hash(&mut h);
+    if let Some(a) = &f.image_anchor {
+        a.paragraph.hash(&mut h);
+        a.line.hash(&mut h);
+        a.right.hash(&mut h);
+    } else {
+        u8::MAX.hash(&mut h);
+    }
+    f.image_scale.to_bits().hash(&mut h);
+    f.width.to_bits().hash(&mut h);
+    f.height.to_bits().hash(&mut h);
+    f.margin_top.to_bits().hash(&mut h);
+    f.margin_bottom.to_bits().hash(&mut h);
+    f.margin_left.to_bits().hash(&mut h);
+    f.margin_right.to_bits().hash(&mut h);
+    f.font.hash(&mut h);
+    f.font_size.to_bits().hash(&mut h);
+    f.title_font_size.to_bits().hash(&mut h);
+    f.subtitle_font_size.to_bits().hash(&mut h);
+    f.line_spacing.to_bits().hash(&mut h);
+    f.letter_spacing.to_bits().hash(&mut h);
+    f.paragraph_indent.to_bits().hash(&mut h);
+    f.auto_indent.hash(&mut h);
+    f.drop_cap.hash(&mut h);
+    std::mem::discriminant(&f.alignment).hash(&mut h);
+    std::mem::discriminant(&f.valign).hash(&mut h);
+    f.header.hash(&mut h);
+    std::mem::discriminant(&f.header_align).hash(&mut h);
+    f.subtitle.hash(&mut h);
+    std::mem::discriminant(&f.subtitle_align).hash(&mut h);
+    f.footer.hash(&mut h);
+    std::mem::discriminant(&f.footer_align).hash(&mut h);
+    f.header_on_first.hash(&mut h);
+    h.finish()
+}
+
+fn hash_illustration(spec: Option<layout::IllustrationSpec>) -> u64 {
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    if let Some(s) = spec {
+        s.paragraph.hash(&mut h);
+        s.line.hash(&mut h);
+        s.right.hash(&mut h);
+        s.w.to_bits().hash(&mut h);
+        s.h.to_bits().hash(&mut h);
+        s.gap.to_bits().hash(&mut h);
+    }
+    h.finish()
+}
+
+fn hash_drop_cap(spec: Option<&layout::DropCapSpec>) -> u64 {
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    if let Some(s) = spec {
+        s.w.to_bits().hash(&mut h);
+        s.h.to_bits().hash(&mut h);
+        s.gap.to_bits().hash(&mut h);
+        s.char_byte_range.hash(&mut h);
+    }
+    h.finish()
+}
+
+fn ink_key(ink: Color32) -> u32 {
+    u32::from_be_bytes([ink.r(), ink.g(), ink.b(), ink.a()])
+}
+
+fn add_layout_ms(ctx: &Context, ms: f32) {
+    let id = Id::new(PERF_LAYOUT_MS_ID);
+    ctx.data_mut(|d| {
+        let prev = d.get_temp::<f32>(id).unwrap_or(0.0);
+        d.insert_temp(id, prev + ms);
+    });
+}
+
+
+#[derive(Clone, Copy)]
+struct ZoomCaretAnchor {
+    zoom_bits: u32,
+    relative_y: f32,
+    visible: bool,
+}
+
+fn zoom_anchor_id(pane: usize) -> Id {
+    Id::new(("editor_zoom_anchor", pane))
+}
+
+fn zoom_pending_scroll_id(pane: usize) -> Id {
+    Id::new(("editor_zoom_pending_scroll", pane))
+}
+
+/// Scroll vertical para dejar el caret a `relative_y` del viewport
+/// (o centrado si no era visible). Queda clampado al rango válido.
+fn zoom_anchor_scroll_offset(
+    caret_content_y: f32,
+    caret_h: f32,
+    relative_y: f32,
+    caret_was_visible: bool,
+    viewport_h: f32,
+    content_h: f32,
+) -> f32 {
+    let desired = if caret_was_visible {
+        let rel = relative_y.clamp(0.0, (viewport_h - caret_h).max(0.0));
+        caret_content_y - rel
+    } else {
+        caret_content_y + caret_h * 0.5 - viewport_h * 0.5
+    };
+    let max_off = (content_h - viewport_h).max(0.0);
+    desired.clamp(0.0, max_off)
+}
+
 /// Dibuja las hojas del documento dentro de un `Ui` (un panel de la vista
 /// dividida). Devuelve el número de páginas.
 pub fn show_in(
@@ -935,6 +1123,7 @@ pub fn show_in(
         .data(|d| d.get_temp::<HashMap<usize, ChapterMeta>>(chapters_id))
         .unwrap_or_default();
 
+    let pane_rect = ui.max_rect();
     let workspace_bg = color(view.theme.editor);
     ui.painter().rect_filled(ui.max_rect(), 0.0, workspace_bg);
     ui.set_clip_rect(ui.clip_rect().intersect(ui.max_rect()));
@@ -968,12 +1157,17 @@ pub fn show_in(
         view.zoom = zoom_h.min(zoom_w).clamp(0.2, 3.0);
     }
 
-    egui::ScrollArea::both()
+    let pending_scroll = ctx
+        .data_mut(|d| d.remove_temp::<f32>(zoom_pending_scroll_id(pane)));
+    let mut scroll = egui::ScrollArea::both()
         .id_salt(("editor_scroll", pane))
         .auto_shrink([false, false])
         .max_width(panel_w)
-        .max_height(panel_h)
-        .show(ui, |ui| {
+        .max_height(panel_h);
+    if let Some(offset) = pending_scroll {
+        scroll = scroll.vertical_scroll_offset(offset);
+    }
+    let scroll_out = scroll.show(ui, |ui| {
             ui.set_min_size(egui::vec2(panel_w, panel_h));
 
             let format = view.effective_format(&doc.format);
@@ -999,7 +1193,7 @@ pub fn show_in(
             let illustration = illustration_geometry(&ctx, &format, anchor, m, &res_dir);
             let start_page = usize::from(illustration.full_page);
 
-            let drop_cap_spec = if view.drop_cap {
+            let drop_cap_spec = if format.drop_cap {
                 first_letter_byte_range(&doc.text).map(|range| {
                     let cap_size = (format.font_size * 2.8 * view.zoom).clamp(24.0, 140.0);
                     let cap_h = cap_size * 1.15;
@@ -1016,20 +1210,64 @@ pub fn show_in(
                 None
             };
 
-            let (galley, count, resource_placements, placed_image) = layout::layout(
-                ui,
-                &doc.text,
-                &format,
-                m,
-                font.clone(),
-                bold.clone(),
-                ink,
-                Some(&res_dir),
+            let md_focus = ctx.memory(|mem| mem.has_focus(editor_id(pane)));
+            let md_sel = md_focus.then(|| selection(&ctx, &doc.text, pane));
+            layout::set_active_chars(md_sel);
+            let cache_id = Id::new(("editor_galley_cache", pane));
+            let key = EditorGalleyKey {
+                text_hash: hash_text(&doc.text),
+                format_hash: hash_format(&format),
+                zoom_bits: view.zoom.to_bits(),
+                font_hash: hash_font(&font) ^ hash_font(&bold),
+                active_lines: active_markdown_lines(&doc.text, md_sel),
                 start_page,
-                illustration.spec,
-                drop_cap_spec.clone(),
-            );
-            let _ = &galley;
+                ink: ink_key(ink),
+                illust_hash: hash_illustration(illustration.spec),
+                drop_hash: hash_drop_cap(drop_cap_spec.as_ref()),
+                res_dir_hash: hash_text(&res_dir.to_string_lossy()),
+            };
+            let cached = ctx.data(|d| d.get_temp::<EditorGalleyCache>(cache_id));
+            let (galley, count, resource_placements, placed_image, md_decos) =
+                if let Some(hit) = cached.filter(|c| c.key == key) {
+                    (
+                        hit.galley,
+                        hit.count,
+                        hit.resource_placements,
+                        hit.placed_image,
+                        hit.decos,
+                    )
+                } else {
+                    let t0 = Instant::now();
+                    let (galley, count, resource_placements, placed_image) = layout::layout(
+                        ui,
+                        &doc.text,
+                        &format,
+                        m,
+                        font.clone(),
+                        bold.clone(),
+                        ink,
+                        Some(&res_dir),
+                        start_page,
+                        illustration.spec,
+                        drop_cap_spec.clone(),
+                    );
+                    let md_decos = layout::take_decos();
+                    add_layout_ms(&ctx, t0.elapsed().as_secs_f32() * 1000.0);
+                    ctx.data_mut(|d| {
+                        d.insert_temp(
+                            cache_id,
+                            EditorGalleyCache {
+                                key: key.clone(),
+                                galley: galley.clone(),
+                                count,
+                                resource_placements: resource_placements.clone(),
+                                placed_image,
+                                decos: md_decos.clone(),
+                            },
+                        );
+                    });
+                    (galley, count, resource_placements, placed_image, md_decos)
+                };
             pages = count;
 
             let chapter_map = chapter_indices_by_page(&doc.text, count);
@@ -1202,38 +1440,52 @@ pub fn show_in(
                 });
             }
 
+            let layout_galley = galley.clone();
             let mut layouter = |ui: &egui::Ui, text: &str, _wrap: f32| {
-                layout::layout(
-                    ui,
-                    text,
-                    &format,
-                    m,
-                    font.clone(),
-                    bold.clone(),
-                    ink,
-                    Some(&res_dir),
-                    start_page,
-                    illustration.spec,
-                    drop_cap_spec.clone(),
-                )
-                .0
+                if hash_text(text) == key.text_hash {
+                    layout_galley.clone()
+                } else {
+                    layout::set_active_chars(md_sel);
+                    let t0 = Instant::now();
+                    let g = layout::layout(
+                        ui,
+                        text,
+                        &format,
+                        m,
+                        font.clone(),
+                        bold.clone(),
+                        ink,
+                        Some(&res_dir),
+                        start_page,
+                        illustration.spec,
+                        drop_cap_spec.clone(),
+                    )
+                    .0;
+                    add_layout_ms(ui.ctx(), t0.elapsed().as_secs_f32() * 1000.0);
+                    g
+                }
             };
-            let response = ui
+            let (response, caret_sample) = ui
                 .allocate_new_ui(UiBuilder::new().max_rect(text_rect), |ui| {
                     ui.visuals_mut().text_cursor.stroke = Stroke::new(2.0_f32, ink);
                     let sel_before = selection(&ctx, &doc.text, pane);
                     if sel_before.0 != sel_before.1 {
                         store_last_selection(&ctx, pane, sel_before);
                     }
-                    let te_resp = ui.add(
-                        TextEdit::multiline(&mut doc.text)
-                            .id(editor_id(pane))
-                            .frame(false)
-                            .margin(Margin::symmetric(PAD, PAD))
-                            .desired_width(m.text_w)
-                            .lock_focus(true)
-                            .layouter(&mut layouter),
-                    );
+                    let te_out = TextEdit::multiline(&mut doc.text)
+                        .id(editor_id(pane))
+                        .frame(false)
+                        .margin(Margin::symmetric(PAD, PAD))
+                        .desired_width(m.text_w)
+                        .lock_focus(!super::find::is_open(ui.ctx()))
+                        .layouter(&mut layouter)
+                        .show(ui);
+                    let caret_sample = te_out.cursor_range.map(|range| {
+                        let start = range.sorted_cursors()[0];
+                        let rect = te_out.galley.pos_from_cursor(&start);
+                        (te_out.galley_pos.y + rect.top(), rect.height())
+                    });
+                    let te_resp = te_out.response;
                     te_resp.context_menu(|ui| {
                         if notes_hovered(&ctx) {
                             return;
@@ -1263,7 +1515,7 @@ pub fn show_in(
                             ui.close_menu();
                         }
                     });
-                    te_resp
+                    (te_resp, caret_sample)
                 })
                 .inner;
 
@@ -1491,6 +1743,7 @@ pub fn show_in(
                         view.sticky_notes[pos].depth = d;
                         crate::ui::notes::set_selected(&ctx, id);
                         view.show_notes = true;
+                        crate::ui::notes::request_jump_note(&ctx, id);
                         ctx.request_repaint();
                     }
                 }
@@ -1506,6 +1759,9 @@ pub fn show_in(
                     m.page_h,
                     PAGE_GAP,
                     count,
+                    &doc.text,
+                    &galley,
+                    text_origin,
                 );
             } else {
                 ctx.data_mut(|d| d.insert_temp(Id::new("sticky_note_hover"), false));
@@ -1544,6 +1800,12 @@ pub fn show_in(
                 );
             }
 
+            handle_note_jump(ui, view, doc, pane, &galley, text_origin);
+            layout::paint_md_decos(ui, &galley, text_origin, &md_decos, ink, m.text_w);
+            paint_note_highlight(ui, &galley, text_origin, view.theme.accent);
+            super::find::paint_highlights(ui, &galley, text_origin, view.theme.accent);
+            super::find::scroll_current_into_view(ui, &galley, text_origin);
+
             configure_undoer(&ctx, editor_id(pane));
             if response.changed() {
                 doc.dirty = true;
@@ -1558,8 +1820,161 @@ pub fn show_in(
             if background.clicked() {
                 response.request_focus();
             }
+            caret_sample
         });
+
+    if !view.fit {
+        if let Some((caret_screen_y, caret_h)) = scroll_out.inner {
+            let viewport = scroll_out.inner_rect;
+            let caret_content_y = caret_screen_y - viewport.top() + scroll_out.state.offset.y;
+            let zoom_bits = view.zoom.to_bits();
+            let prev = ctx.data(|d| d.get_temp::<ZoomCaretAnchor>(zoom_anchor_id(pane)));
+            let zoom_changed = prev.is_some_and(|p| p.zoom_bits != zoom_bits);
+            if zoom_changed {
+                let prev = prev.unwrap();
+                let next_off = zoom_anchor_scroll_offset(
+                    caret_content_y,
+                    caret_h,
+                    prev.relative_y,
+                    prev.visible,
+                    viewport.height(),
+                    scroll_out.content_size.y,
+                );
+                ctx.data_mut(|d| d.insert_temp(zoom_pending_scroll_id(pane), next_off));
+                ctx.request_repaint();
+            } else {
+                let relative_y = caret_screen_y - viewport.top();
+                let visible = caret_screen_y < viewport.bottom()
+                    && (caret_screen_y + caret_h) > viewport.top();
+                ctx.data_mut(|d| {
+                    d.insert_temp(
+                        zoom_anchor_id(pane),
+                        ZoomCaretAnchor {
+                            zoom_bits,
+                            relative_y,
+                            visible,
+                        },
+                    );
+                });
+            }
+        }
+    }
+
+    super::find::show_icon_and_panel(ui, view, doc, pane, pane_rect);
 
     ctx.data_mut(|d| d.insert_temp(chapters_id, chapters_store));
     pages
+}
+
+
+fn handle_note_jump(
+    ui: &mut egui::Ui,
+    view: &mut ViewSettings,
+    doc: &mut Document,
+    pane: usize,
+    galley: &egui::Galley,
+    text_origin: egui::Pos2,
+) {
+    let ctx = ui.ctx().clone();
+    let Some(id) = crate::ui::notes::take_jump_note(&ctx) else {
+        return;
+    };
+    view.show_notes = true;
+    crate::ui::notes::set_selected(&ctx, id);
+    let Some(note) = view.sticky_notes.iter().find(|n| n.id == id) else {
+        return;
+    };
+    let Some((start, end)) = crate::ui::notes::resolve_anchor(&doc.text, note) else {
+        return;
+    };
+    set_selection(&ctx, start, end, pane);
+    crate::ui::notes::set_highlight(&ctx, start, end, 1.8);
+    let origin = text_origin.to_vec2();
+    let mut union: Option<Rect> = None;
+    for seg in underline_segments(galley, start, end.max(start + 1)) {
+        let r = seg.translate(origin);
+        union = Some(match union {
+            Some(prev) => prev.union(r),
+            None => r,
+        });
+    }
+    if let Some(rect) = union {
+        ui.scroll_to_rect(rect.expand(28.0), Some(egui::Align::Center));
+    }
+}
+
+fn paint_note_highlight(
+    ui: &mut egui::Ui,
+    galley: &egui::Galley,
+    text_origin: egui::Pos2,
+    accent: [u8; 3],
+) {
+    let Some((start, end)) = crate::ui::notes::current_highlight(ui.ctx()) else {
+        return;
+    };
+    let fill = Color32::from_rgba_unmultiplied(accent[0], accent[1], accent[2], 110);
+    let origin = text_origin.to_vec2();
+    for seg in underline_segments(galley, start, end.max(start + 1)) {
+        ui.painter()
+            .rect_filled(seg.translate(origin).expand2(egui::vec2(2.0, 3.0)), 2.0, fill);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cache_key_includes_active_line() {
+        let base = EditorGalleyKey {
+            text_hash: 1,
+            format_hash: 2,
+            zoom_bits: 3,
+            font_hash: 4,
+            active_lines: Some((0, 0)),
+            start_page: 0,
+            ink: 0,
+            illust_hash: 0,
+            drop_hash: 0,
+            res_dir_hash: 0,
+        };
+        let other = EditorGalleyKey {
+            active_lines: Some((1, 1)),
+            ..base.clone()
+        };
+        assert_ne!(base, other);
+        assert_eq!(
+            active_markdown_lines("hola\nmundo", Some((0, 1))),
+            Some((0, 0))
+        );
+        assert_eq!(
+            active_markdown_lines("hola\nmundo", Some((5, 6))),
+            Some((1, 1))
+        );
+        assert_eq!(line_of_char("a\nb\nc", 4), 2);
+    }
+
+    #[test]
+    fn zoom_anchor_keeps_relative_y() {
+        let off = zoom_anchor_scroll_offset(400.0, 20.0, 100.0, true, 300.0, 2000.0);
+        assert!((off - 300.0).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn zoom_anchor_centers_when_hidden() {
+        let off = zoom_anchor_scroll_offset(800.0, 20.0, 0.0, false, 300.0, 2000.0);
+        assert!((off - 660.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn zoom_anchor_clamps_to_content() {
+        assert_eq!(
+            zoom_anchor_scroll_offset(50.0, 20.0, 200.0, true, 300.0, 400.0),
+            0.0
+        );
+        assert_eq!(
+            zoom_anchor_scroll_offset(2000.0, 20.0, 10.0, true, 300.0, 500.0),
+            200.0
+        );
+    }
 }

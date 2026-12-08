@@ -36,6 +36,14 @@ fn preview_tip(lang: Language) -> &'static str {
     }
 }
 
+fn cartography_tip(lang: Language) -> &'static str {
+    match lang {
+        Language::Spanish => "Cartografía",
+        Language::English => "Cartography",
+        Language::Portuguese => "Cartografia",
+    }
+}
+
 pub fn show(ctx: &Context, view: &mut ViewSettings) {
     let lang = view.language;
     let theme = view.theme;
@@ -54,6 +62,9 @@ pub fn show(ctx: &Context, view: &mut ViewSettings) {
                 view_button(ui, view, ViewMode::Board, board_tip(lang));
                 ui.add_space(6.0);
                 view_button(ui, view, ViewMode::Preview, preview_tip(lang));
+                view_button(ui, view, ViewMode::Cartography, cartography_tip(lang));
+                #[cfg(all(feature = "ai-assistant", not(target_arch = "wasm32")))]
+                crate::ai::toolbar_button(ui, view);
             });
         });
 }
@@ -89,6 +100,7 @@ fn view_button(ui: &mut egui::Ui, view: &mut ViewSettings, mode: ViewMode, tip: 
         ViewMode::Preview | ViewMode::Pages => {
             draw_publication_icon(ui.painter(), rect.center(), icon_color)
         }
+        ViewMode::Cartography => draw_cartography_icon(ui.painter(), rect.center(), icon_color),
     }
 
     if hovered {
@@ -197,5 +209,42 @@ fn draw_publication_icon(painter: &egui::Painter, center: Pos2, icon_color: Colo
             Pos2::new(rect.right() - 2.5, rect.bottom() - 4.0),
         ],
         Stroke::new(1.0_f32, icon_color.gamma_multiply(0.8)),
+    );
+}
+
+/// Mapa desplegado con una ruta punteada y un pequeño compás.
+fn draw_cartography_icon(painter: &egui::Painter, center: Pos2, icon_color: Color32) {
+    let rect = Rect::from_center_size(center, Vec2::new(18.0, 15.0));
+    let stroke = Stroke::new(1.4_f32, icon_color);
+    // Pergamino con los bordes ondulados.
+    let points = vec![
+        Pos2::new(rect.left(), rect.top() + 2.0),
+        Pos2::new(rect.left() + 4.5, rect.top()),
+        Pos2::new(rect.left() + 9.0, rect.top() + 2.0),
+        Pos2::new(rect.right() - 4.5, rect.top()),
+        Pos2::new(rect.right(), rect.top() + 2.0),
+        Pos2::new(rect.right(), rect.bottom() - 2.0),
+        Pos2::new(rect.right() - 4.5, rect.bottom()),
+        Pos2::new(rect.right() - 9.0, rect.bottom() - 2.0),
+        Pos2::new(rect.left() + 4.5, rect.bottom()),
+        Pos2::new(rect.left(), rect.bottom() - 2.0),
+    ];
+    painter.add(Shape::closed_line(points, stroke));
+    // Ruta punteada.
+    for (i, t) in [0.18f32, 0.36, 0.54, 0.72].iter().enumerate() {
+        let x = rect.left() + rect.width() * t;
+        let y = rect.center().y + (i as f32 - 1.5) * 1.6;
+        painter.circle_filled(Pos2::new(x, y), 0.9, icon_color);
+    }
+    // Rosa de los vientos diminuta.
+    let c = Pos2::new(rect.center().x + 1.5, rect.center().y - 1.0);
+    painter.circle_stroke(c, 2.4, Stroke::new(0.9_f32, icon_color));
+    painter.line_segment(
+        [Pos2::new(c.x, c.y - 3.0), Pos2::new(c.x, c.y + 3.0)],
+        Stroke::new(0.9_f32, icon_color),
+    );
+    painter.line_segment(
+        [Pos2::new(c.x - 3.0, c.y), Pos2::new(c.x + 3.0, c.y)],
+        Stroke::new(0.9_f32, icon_color),
     );
 }

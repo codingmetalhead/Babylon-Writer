@@ -1,7 +1,7 @@
 use crate::{
-    document::{load_recent_projects, save_recent_projects, Document},
+    document::{is_untitled_name, load_recent_projects, save_recent_projects, Document},
     fonts,
-    novel_format::{NovelProjectData, NOVEL_FORMAT_VERSION},
+    novel_format::{is_novel_path, NovelProjectData, NOVEL_FORMAT_VERSION},
     settings::{
         character_sheet_template, worldbuilding_template, ChapterItem, ChapterKind, OpenTab,
         SplitLayout, StartScreen, ViewMode, ViewSettings, WorkbenchEntry, WorkbenchSection,
@@ -30,6 +30,23 @@ pub struct NovelEditor {
     /// `std::time::Instant` no existe en wasm).
     #[cfg(not(target_arch = "wasm32"))]
     last_autosave: std::time::Instant,
+    /// Última vez que el contenido del proyecto cambió de verdad.
+    #[cfg(not(target_arch = "wasm32"))]
+    last_edit: std::time::Instant,
+    #[cfg(not(target_arch = "wasm32"))]
+    edit_stamp: u64,
+    /// Título enviado al SO; se evita reenviarlo en cada fotograma.
+    last_window_title: Option<String>,
+    /// Vsync pedido al arrancar (no se puede cambiar en caliente).
+    #[cfg(not(target_arch = "wasm32"))]
+    native_vsync: bool,
+    #[cfg(not(target_arch = "wasm32"))]
+    last_pace: Option<std::time::Instant>,
+    fps_ema: f32,
+    #[cfg(not(target_arch = "wasm32"))]
+    stamp_cheap: u64,
+    #[cfg(not(target_arch = "wasm32"))]
+    stamp_items_dirty: bool,
 }
 
 impl NovelEditor {
@@ -66,7 +83,8 @@ impl NovelEditor {
                 && !crate::channel::IS_DEV,
             cc.egui_ctx.clone(),
         );
-        Self {
+        let native_vsync = view.frame_pace.uses_vsync();
+        let mut editor = Self {
             doc,
             view,
             pages: 1,
@@ -81,7 +99,26 @@ impl NovelEditor {
             web_open_rx: None,
             #[cfg(not(target_arch = "wasm32"))]
             last_autosave: std::time::Instant::now(),
+            #[cfg(not(target_arch = "wasm32"))]
+            last_edit: std::time::Instant::now(),
+            #[cfg(not(target_arch = "wasm32"))]
+            edit_stamp: 0,
+            last_window_title: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            native_vsync,
+            #[cfg(not(target_arch = "wasm32"))]
+            last_pace: None,
+            fps_ema: 0.0,
+            #[cfg(not(target_arch = "wasm32"))]
+            stamp_cheap: 0,
+            #[cfg(not(target_arch = "wasm32"))]
+            stamp_items_dirty: true,
+        };
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(path) = first_startup_document() {
+            let _ = editor.open_from_path(path);
         }
+        editor
     }
 
     #[cfg(target_arch = "wasm32")]
@@ -157,17 +194,220 @@ impl NovelEditor {
         save_recent_projects(&self.view.recent_files);
     }
 
-    /// Guardado automático: cada pocos segundos y también al cerrar la ventana.
-    /// Nunca abre diálogos: escribe en el archivo actual o en la ruta por
-    /// defecto de Documentos/Babylon.
+    /// Abre un .novel (o un .txt/.md heredado) desde una ruta ya conocida:
+    /// archivo de inicio, arrastre, recientes o el diálogo de Abrir.
+    /// Deja guardada la ruta para que Ctrl+S escriba en ese mismo archivo.
+    pub(crate) fn open_from_path(&mut self, path: PathBuf) -> bool {
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = path;
+            false
+        }
+
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            if is_novel_path(&path) {
+                match self.doc.load_novel_project(path.clone()) {
+                    Ok(data) => {
+                        self.push_recent(path);
+                        self.apply_project_data(data);
+                        self.ensure_named_project();
+                        self.view.start_screen = StartScreen::Editor;
+                        true
+                    }
+                    Err(e) => {
+                        self.doc.status = format!("No se pudo abrir .novel: {e}");
+                        false
+                    }
+                }
+            } else {
+                self.push_recent(path.clone());
+                self.doc.open_path(path);
+                if self.doc.path.is_none() {
+                    return false;
+                }
+                self.reset_project_sections();
+                let title = if self.doc.format.header.trim().is_empty() {
+                    self.doc.title()
+                } else {
+                    self.doc.format.header.clone()
+                };
+                if self.doc.format.header.trim().is_empty() {
+                    self.doc.format.header = title.clone();
+                }
+                self.view
+                    .chapters
+                    .push(ChapterItem::new(1, title, self.doc.text.clone()));
+                self.view.open_tabs.push(OpenTab {
+                    section: WorkbenchSection::Story,
+                    index: 0,
+                });
+                self.view.active_section = Some(WorkbenchSection::Story);
+                self.view.active_index = Some(0);
+                self.view.workspace_empty = false;
+                self.view.has_pages = true;
+                self.view.start_screen = StartScreen::Editor;
+                true
+            }
+        }
+    }
+
+    /// Si el proyecto no tiene nombre (o quedó en «Sin título»), usa el del archivo
+    /// y se lo pone al capítulo activo vacío para que la pestaña no quede innominada.
+    pub(crate) fn ensure_named_project(&mut self) {
+        let stem = self
+            .doc
+            .path
+            .as_ref()
+            .and_then(|p| p.file_stem())
+            .and_then(|s| s.to_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
+
+        if let Some(stem) = stem {
+            let replace = match &self.doc.project_name {
+                None => true,
+                Some(name) => is_untitled_name(name),
+            };
+            if replace {
+                self.doc.project_name = Some(stem);
+            }
+        }
+
+        if self.view.open_tabs.is_empty() && !self.view.chapters.is_empty() {
+            open_and_focus_tab(
+                WorkbenchSection::Story,
+                0,
+                &mut self.doc,
+                &mut self.view,
+            );
+        }
+
+        if self.view.active_section == Some(WorkbenchSection::Story) {
+            if let Some(idx) = self.view.active_index {
+                if let Some(ch) = self.view.chapters.get_mut(idx) {
+                    if ch.title.trim().is_empty() {
+                        ch.title = self.doc.title();
+                        self.doc.format.header = ch.title.clone();
+                    }
+                }
+            }
+        }
+    }
+
+    /// Huella ligera del documento activo y las notas. No recorre todos los capítulos.
     #[cfg(not(target_arch = "wasm32"))]
-    fn maybe_autosave(&mut self, closing: bool) {
+    fn content_fingerprint(&self) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        self.doc.text.hash(&mut hasher);
+        self.doc.format.header.hash(&mut hasher);
+        self.doc.project_name.hash(&mut hasher);
+        for note in &self.view.sticky_notes {
+            note.id.hash(&mut hasher);
+            note.text.hash(&mut hasher);
+            note.quote.hash(&mut hasher);
+            note.page.hash(&mut hasher);
+            note.note_pos.hash(&mut hasher);
+            note.x.to_bits().hash(&mut hasher);
+            note.y.to_bits().hash(&mut hasher);
+            note.note_x.to_bits().hash(&mut hasher);
+            note.note_y.to_bits().hash(&mut hasher);
+            note.depth.to_bits().hash(&mut hasher);
+        }
+        hasher.finish()
+    }
+
+    /// Huella del contenido: sirve para datar la última edición real.
+    /// Recorre todos los capítulos solo si el texto o las entradas cambiaron.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn content_edit_stamp(&mut self) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let cheap = self.content_fingerprint();
+        if !self.stamp_items_dirty && cheap == self.stamp_cheap && self.edit_stamp != 0 {
+            return self.edit_stamp;
+        }
+        self.stamp_cheap = cheap;
+        self.stamp_items_dirty = false;
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        self.doc.text.hash(&mut hasher);
+        self.doc.format.header.hash(&mut hasher);
+        self.doc.project_name.hash(&mut hasher);
+        for chapter in &self.view.chapters {
+            chapter.title.hash(&mut hasher);
+            chapter.text.hash(&mut hasher);
+        }
+        for entry in self
+            .view
+            .characters
+            .iter()
+            .chain(self.view.worldbuilding.iter())
+            .chain(self.view.drafts.iter())
+            .chain(self.view.outline.iter())
+            .chain(self.view.notes.iter())
+        {
+            entry.title.hash(&mut hasher);
+            entry.text.hash(&mut hasher);
+        }
+        for note in &self.view.sticky_notes {
+            note.id.hash(&mut hasher);
+            note.text.hash(&mut hasher);
+            note.quote.hash(&mut hasher);
+            note.page.hash(&mut hasher);
+            note.note_pos.hash(&mut hasher);
+            note.x.to_bits().hash(&mut hasher);
+            note.y.to_bits().hash(&mut hasher);
+            note.note_x.to_bits().hash(&mut hasher);
+            note.note_y.to_bits().hash(&mut hasher);
+            note.depth.to_bits().hash(&mut hasher);
+        }
+        hasher.finish()
+    }
+
+    /// Si el contenido cambió, actualiza `last_edit`. Programa un repaint
+    /// solo cuando hay algo sucio que autoguardar (sin pulso periódico).
+    #[cfg(not(target_arch = "wasm32"))]
+    fn note_edits_and_schedule_autosave(&mut self, ctx: &egui::Context) {
         if self.view.start_screen != StartScreen::Editor || self.view.workspace_empty {
             return;
         }
-        let due = self.last_autosave.elapsed() >= std::time::Duration::from_secs(5);
-        if !closing && (!self.doc.dirty || !due) {
+        let stamp = self.content_edit_stamp();
+        if stamp != self.edit_stamp {
+            self.edit_stamp = stamp;
+            self.last_edit = std::time::Instant::now();
+        }
+        if !self.doc.dirty {
             return;
+        }
+        let quiet = AUTOSAVE_QUIET.saturating_sub(self.last_edit.elapsed());
+        let interval = AUTOSAVE_INTERVAL.saturating_sub(self.last_autosave.elapsed());
+        ctx.request_repaint_after(quiet.max(interval));
+    }
+
+    /// Guardado automático: al pausar la edición, al perder el foco y al cerrar.
+    /// Nunca abre diálogos. No escribe si no hay cambios reales (dirty + hash).
+    #[cfg(not(target_arch = "wasm32"))]
+    fn maybe_autosave(&mut self, closing: bool, lost_focus: bool) {
+        if self.view.start_screen != StartScreen::Editor || self.view.workspace_empty {
+            return;
+        }
+        if !self.doc.dirty {
+            return;
+        }
+        if !closing {
+            let since_save = self.last_autosave.elapsed();
+            // Si el foco parpadea, no reescribir en cada frame: al menos 3 s
+            // entre escrituras. En uso normal, 3 s sin editar y 30 s entre saves.
+            if lost_focus {
+                if since_save < AUTOSAVE_QUIET {
+                    return;
+                }
+            } else if self.last_edit.elapsed() < AUTOSAVE_QUIET
+                || since_save < AUTOSAVE_INTERVAL
+            {
+                return;
+            }
         }
         let had_path = self.doc.path.is_some();
         self.save_active_item();
@@ -183,8 +423,11 @@ impl NovelEditor {
                     self.push_recent(path);
                 }
             }
+            self.last_autosave = std::time::Instant::now();
+        } else if !self.doc.dirty {
+            // El hash coincidió: no se escribió nada en disco.
+            self.last_autosave = std::time::Instant::now();
         }
-        self.last_autosave = std::time::Instant::now();
     }
 
     fn build_project_data(&self) -> NovelProjectData {
@@ -208,21 +451,28 @@ impl NovelEditor {
             book_year: self.view.book_year.clone(),
             book_cover: self.view.book_cover.clone(),
             book_back_cover: self.view.book_back_cover.clone(),
+            cartography: None,
+            maps: self.view.cartography.project_maps(),
             trash: self.view.trash.clone(),
             open_tabs: self.view.open_tabs.clone(),
             active_section: self.view.active_section,
             active_index: self.view.active_index,
+            ai_summaries: crate::ai_sidecar::snapshot(),
         }
     }
 
     pub(crate) fn apply_project_data(&mut self, data: NovelProjectData) {
+        // Resumenes del asistente: seccion oculta, solo se guarda y se devuelve al guardar.
+        crate::ai_sidecar::install(data.ai_summaries);
         self.view.chapters = data.chapters;
         self.view.characters = data.characters;
         self.view.worldbuilding = data.worldbuilding;
         self.view.drafts = data.drafts;
         self.view.outline = data.outline;
         self.view.notes = data.notes;
-        self.view.categories = data.categories;
+        // Todas las categorías están siempre visibles; el contenido de cada
+        // una depende de la plantilla y de lo que se agregue luego.
+        self.view.categories = crate::settings::default_categories();
         self.view.sticky_notes = data.sticky_notes;
         self.view.resources = data.resources;
         self.view.book_author = data.book_author;
@@ -232,6 +482,9 @@ impl NovelEditor {
         self.view.book_year = data.book_year;
         self.view.book_cover = data.book_cover;
         self.view.book_back_cover = data.book_back_cover;
+        self.view
+            .cartography
+            .load_maps(crate::cartography::migrate_maps(data.cartography, data.maps));
         self.view.trash = data.trash;
         self.view.selection.clear();
         self.view.selected_resource = if self.view.resources.is_empty() {
@@ -279,26 +532,49 @@ impl NovelEditor {
         let Some(idx) = self.view.active_index else {
             return;
         };
+        let mut changed = false;
         match section {
             WorkbenchSection::Story => {
                 if let Some(item) = self.view.chapters.get_mut(idx) {
-                    item.text = self.doc.text.clone();
-                    item.format = Some(self.doc.format.clone());
+                    if item.text != self.doc.text {
+                        item.text = self.doc.text.clone();
+                        changed = true;
+                    }
+                    if item.format.as_ref() != Some(&self.doc.format) {
+                        item.format = Some(self.doc.format.clone());
+                        changed = true;
+                    }
                     if !self.doc.format.header.is_empty() || !item.title.is_empty() {
-                        item.title = self.doc.format.header.clone();
+                        if item.title != self.doc.format.header {
+                            item.title = self.doc.format.header.clone();
+                            changed = true;
+                        }
                     }
                 }
             }
             WorkbenchSection::Resources => {}
             _ => {
                 if let Some(item) = self.view.entry_mut(section, idx) {
-                    item.text = self.doc.text.clone();
-                    item.format = Some(self.doc.format.clone());
+                    if item.text != self.doc.text {
+                        item.text = self.doc.text.clone();
+                        changed = true;
+                    }
+                    if item.format.as_ref() != Some(&self.doc.format) {
+                        item.format = Some(self.doc.format.clone());
+                        changed = true;
+                    }
                     if !self.doc.format.header.is_empty() || !item.title.is_empty() {
-                        item.title = self.doc.format.header.clone();
+                        if item.title != self.doc.format.header {
+                            item.title = self.doc.format.header.clone();
+                            changed = true;
+                        }
                     }
                 }
             }
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if changed {
+            self.stamp_items_dirty = true;
         }
     }
 
@@ -318,13 +594,30 @@ impl NovelEditor {
                 .view
                 .chapters
                 .get(tab.index)
-                .map(|c| format!("{icon} {}", c.display_name(self.view.language)))
+                .map(|c| {
+                    let name = if c.title.trim().is_empty() {
+                        let file = self.doc.title();
+                        if is_untitled_name(&file) {
+                            c.display_name(self.view.language)
+                        } else {
+                            file
+                        }
+                    } else {
+                        c.display_name(self.view.language)
+                    };
+                    format!("{icon} {name}")
+                })
                 .unwrap_or_else(|| {
-                    format!(
-                        "{icon} {} {}",
-                        self.view.language.chapter_label(),
-                        tab.index + 1
-                    )
+                    let file = self.doc.title();
+                    if is_untitled_name(&file) {
+                        format!(
+                            "{icon} {} {}",
+                            self.view.language.chapter_label(),
+                            tab.index + 1
+                        )
+                    } else {
+                        format!("{icon} {file}")
+                    }
                 }),
             WorkbenchSection::Characters
             | WorkbenchSection::Worldbuilding
@@ -423,6 +716,10 @@ impl NovelEditor {
         }
         if changed {
             self.doc.dirty = true;
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                self.stamp_items_dirty = true;
+            }
         }
     }
 
@@ -985,6 +1282,7 @@ impl NovelEditor {
     }
 
     pub(crate) fn reset_project_sections(&mut self) {
+        crate::ai_sidecar::clear();
         self.view.chapters.clear();
         self.view.characters.clear();
         self.view.worldbuilding.clear();
@@ -996,6 +1294,7 @@ impl NovelEditor {
         self.view.resources.clear();
         self.view.selected_resource = None;
         self.view.trash.clear();
+        self.view.cartography = Default::default();
         self.view.selection.clear();
         self.view.open_tabs.clear();
         self.view.active_section = None;
@@ -1014,7 +1313,14 @@ impl eframe::App for NovelEditor {
         }
     }
 
+    #[cfg(all(feature = "ai-assistant", not(target_arch = "wasm32")))]
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        // Descarga de la memoria el modelo pesado del resumen en segundo plano.
+        crate::ai::shutdown();
+    }
+
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.tick_perf(ctx);
         #[cfg(target_arch = "wasm32")]
         self.poll_web_open();
 
@@ -1024,7 +1330,10 @@ impl eframe::App for NovelEditor {
             if let Some(splash) = &mut self.splash {
                 if splash.show(ctx, &self.view.theme) {
                     self.splash = None;
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Decorations(true));
+                    // Apaga la transparencia (no solo las decoraciones) para no
+                    // cargar el DWM en cada fotograma. Si el splash se vuelve a
+                    // mostrar, hay que llamar a `apply_splash_chrome(ctx, true)`.
+                    apply_splash_chrome(ctx, false);
                     ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(
                         NORMAL_SIZE[0],
                         NORMAL_SIZE[1],
@@ -1046,14 +1355,29 @@ impl eframe::App for NovelEditor {
             }
         }
 
-        // Autoguardado periódico y al cerrar la ventana (solo escritorio).
+        // Arrastrar un .novel (o texto heredado) al editor o a la pantalla de inicio.
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let dropped: Vec<PathBuf> = ctx.input(|i| {
+                i.raw
+                    .dropped_files
+                    .iter()
+                    .filter_map(|f| f.path.clone())
+                    .collect()
+            });
+            if let Some(path) = dropped.into_iter().find(|p| is_openable_document(p)) {
+                if self.doc.confirm_discard() {
+                    let _ = self.open_from_path(path);
+                }
+            }
+        }
+
+        // Autoguardado: solo si hay cambios, con debounce; no hay pulso de 5 s.
         #[cfg(not(target_arch = "wasm32"))]
         {
             let closing = ctx.input(|i| i.viewport().close_requested());
-            self.maybe_autosave(closing);
-            if self.doc.dirty {
-                ctx.request_repaint_after(std::time::Duration::from_secs(5));
-            }
+            let lost_focus = !ctx.input(|i| i.focused);
+            self.maybe_autosave(closing, lost_focus);
         }
 
         self.poll_update();
@@ -1064,7 +1388,7 @@ impl eframe::App for NovelEditor {
         {
             if self.view.start_screen != StartScreen::Editor {
                 self.show_start_window(ctx);
-                ctx.send_viewport_cmd(egui::ViewportCommand::Title(app_title.to_owned()));
+                self.set_window_title(ctx, app_title.to_owned());
                 ui::overlays::update_banner(ctx, &mut self.view, &mut self.pending_update);
                 return;
             }
@@ -1077,13 +1401,23 @@ impl eframe::App for NovelEditor {
         let escape_pressed = ctx.input(|i| i.key_pressed(egui::Key::Escape));
 
         let mut actions = Actions::default();
-        ui::shortcuts::handle(ctx, &mut actions);
+        ui::shortcuts::handle(
+            ctx,
+            &mut actions,
+            self.view.view_mode != ViewMode::Cartography,
+        );
 
-        if escape_pressed && self.view.focus_mode {
+        if escape_pressed && ui::find::is_open(ctx) {
+            ui::find::close(ctx);
+            ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+        } else if escape_pressed && self.view.focus_mode {
             self.view.focus_mode = false;
             actions.toggle_focus = false;
         }
-        if escape_pressed && self.view.view_mode.is_reader() {
+        if escape_pressed
+            && (self.view.view_mode.is_reader()
+                || self.view.view_mode == ViewMode::Cartography)
+        {
             self.view.view_mode = ViewMode::Workspace;
         }
 
@@ -1098,11 +1432,18 @@ impl eframe::App for NovelEditor {
                         ui::panel::show(ctx, &mut self.doc, &mut self.view, self.pages);
                     }
                     ui::notes::show_panel(ctx, &mut self.view);
+                    #[cfg(all(feature = "ai-assistant", not(target_arch = "wasm32")))]
+                    crate::ai::show_panel(ctx, &mut self.view, &mut self.doc);
                     self.show_tabs_bar(ctx);
                 }
                 ViewMode::Board => {}
                 ViewMode::Preview => ui::publication::show(ctx, &mut self.doc, &mut self.view),
                 ViewMode::Pages => ui::pages::show(ctx, &mut self.doc, &mut self.view),
+                ViewMode::Cartography => {
+                    if ui::cartography::show(ctx, &mut self.view) {
+                        self.doc.dirty = true;
+                    }
+                }
             }
         }
 
@@ -1115,14 +1456,19 @@ impl eframe::App for NovelEditor {
                 open_and_focus_tab(section, index, &mut self.doc, &mut self.view);
                 self.view.view_mode = ViewMode::Workspace;
             }
-        } else if self.view.view_mode.is_reader() {
-            // La lectura / vista previa ya se dibujó arriba, sin paneles de edición.
-        } else if self.view.has_pages {
-            self.show_editor_panes(ctx);
-            self.save_active_item();
-        } else {
-            self.pages = 0;
-            ui::overlays::empty_project(ctx, &self.view.theme, &self.view);
+        } else if self.view.view_mode.is_reader()
+            || self.view.view_mode == ViewMode::Cartography
+        {
+            // La lectura, la vista previa y el mapa ya se dibujaron arriba,
+            // sin paneles de edición.
+        } else if !ui::cartography::show_workspace_preview(ctx, &mut self.view) {
+            if self.view.has_pages {
+                self.show_editor_panes(ctx);
+                self.save_active_item();
+            } else {
+                self.pages = 0;
+                ui::overlays::empty_project(ctx, &self.view.theme, &self.view);
+            }
         }
 
         if self.view.focus_mode {
@@ -1138,7 +1484,7 @@ impl eframe::App for NovelEditor {
         } else {
             format!("{app_title} — {doc_title}")
         };
-        ctx.send_viewport_cmd(egui::ViewportCommand::Title(window_title));
+        self.set_window_title(ctx, window_title);
     }
 }
 
@@ -1183,6 +1529,8 @@ impl NovelEditor {
                 if let Some((path, data)) = self.doc.open_novel_dialog() {
                     self.push_recent(path);
                     self.apply_project_data(data);
+                    self.ensure_named_project();
+                    self.view.start_screen = StartScreen::Editor;
                 }
             }
         }
@@ -1228,7 +1576,9 @@ impl NovelEditor {
         }
         if a.redo {
             self.save_active_item();
-            if self
+            if ui::editor::try_editor_redo(ctx, &mut self.doc, self.view.focused_pane) {
+                self.doc.status.clear();
+            } else if self
                 .view
                 .redo_workbench(&mut self.doc.text, &mut self.doc.format.header)
             {
@@ -1253,5 +1603,119 @@ impl NovelEditor {
             self.view.has_pages = true;
             ui::editor::insert(ctx, &mut self.doc, insert, self.view.focused_pane);
         }
+        if a.find_replace {
+            let pane = self.view.focused_pane;
+            let (start, end) = ui::editor::selection(ctx, &self.doc.text, pane);
+            let prefill = if start < end {
+                let a = ui::editor::byte_at(&self.doc.text, start);
+                let b = ui::editor::byte_at(&self.doc.text, end);
+                let sel = self.doc.text[a..b].trim();
+                if !sel.is_empty() && !sel.contains('\n') {
+                    Some(sel.to_owned())
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
+            ui::find::open(ctx, prefill);
+        }
+
+        #[cfg(not(target_arch = "wasm32"))]
+        self.note_edits_and_schedule_autosave(ctx);
     }
+}
+
+impl NovelEditor {
+    fn set_window_title(&mut self, ctx: &egui::Context, title: String) {
+        if self.last_window_title.as_deref() != Some(title.as_str()) {
+            self.last_window_title = Some(title.clone());
+            ctx.send_viewport_cmd(egui::ViewportCommand::Title(title));
+        }
+    }
+
+    fn tick_perf(&mut self, ctx: &egui::Context) {
+        let dt = ctx.input(|i| i.unstable_dt);
+        if dt.is_finite() && dt > 0.00005 && dt < 2.0 {
+            let fps = 1.0 / dt;
+            if self.fps_ema <= 0.0 {
+                self.fps_ema = fps;
+            } else {
+                self.fps_ema = self.fps_ema * 0.9 + fps * 0.1;
+            }
+        }
+        let layout_ms = ctx
+            .data(|d| d.get_temp::<f32>(egui::Id::new("perf_layout_ms")))
+            .unwrap_or(0.0);
+        ctx.data_mut(|d| {
+            d.insert_temp(egui::Id::new("perf_stats"), (self.fps_ema, layout_ms));
+            d.insert_temp(egui::Id::new("perf_layout_ms"), 0.0f32);
+        });
+        #[cfg(not(target_arch = "wasm32"))]
+        self.apply_frame_pace();
+    }
+
+    /// Tope de FPS por espera corta. No se usa si el arranque dejó vsync
+    /// encendido: dormir además del vsync puede caer a 30 fps.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn apply_frame_pace(&mut self) {
+        use crate::theme::FramePace;
+        if self.native_vsync {
+            return;
+        }
+        let min_dt = match self.view.frame_pace {
+            FramePace::Cap60 => Some(1.0 / 60.0),
+            FramePace::Cap120 => Some(1.0 / 120.0),
+            // Si arrancó sin vsync y eligió Vsync, aproximamos 60 hasta reiniciar.
+            FramePace::Vsync => Some(1.0 / 60.0),
+            FramePace::Uncapped => None,
+        };
+        let Some(min_dt) = min_dt else {
+            return;
+        };
+        if let Some(last) = self.last_pace {
+            let min = std::time::Duration::from_secs_f64(min_dt as f64);
+            let elapsed = last.elapsed();
+            if elapsed < min {
+                std::thread::sleep(min - elapsed);
+            }
+        }
+        self.last_pace = Some(std::time::Instant::now());
+    }
+}
+
+/// Ajusta decoraciones y transparencia juntos. El splash necesita la ventana
+/// transparente; al salir hay que apagarla. Si el splash se reabre en la misma
+/// ventana, llamar con `splash = true` para volver a encenderla.
+fn apply_splash_chrome(ctx: &egui::Context, splash: bool) {
+    ctx.send_viewport_cmd(egui::ViewportCommand::Decorations(!splash));
+    ctx.send_viewport_cmd(egui::ViewportCommand::Transparent(splash));
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+const AUTOSAVE_QUIET: std::time::Duration = std::time::Duration::from_secs(3);
+#[cfg(not(target_arch = "wasm32"))]
+const AUTOSAVE_INTERVAL: std::time::Duration = std::time::Duration::from_secs(30);
+
+#[cfg(not(target_arch = "wasm32"))]
+fn is_openable_document(path: &std::path::Path) -> bool {
+    if !path.is_file() {
+        return false;
+    }
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| {
+            matches!(
+                e.to_ascii_lowercase().as_str(),
+                "novel" | "txt" | "md" | "markdown"
+            )
+        })
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn first_startup_document() -> Option<PathBuf> {
+    std::env::args_os()
+        .skip(1)
+        .map(PathBuf::from)
+        .find(|p| is_openable_document(p))
 }
