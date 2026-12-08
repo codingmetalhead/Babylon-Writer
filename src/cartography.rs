@@ -1186,6 +1186,9 @@ pub struct MapEntry {
     #[serde(default)]
     pub title: String,
     pub map: CartographyMap,
+    /// Estantería de Mundo a la que pertenece el mapa. `None` = a la vista.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shelf: Option<String>,
     /// Cambia cuando el mapa cambia (para la miniatura). No se guarda.
     #[serde(skip)]
     pub rev: u64,
@@ -1196,7 +1199,7 @@ pub struct MapEntry {
 pub fn migrate_maps(legacy: Option<CartographyMap>, mut maps: Vec<MapEntry>) -> Vec<MapEntry> {
     if maps.is_empty() {
         if let Some(map) = legacy {
-            maps.push(MapEntry { id: 1, title: "Mapa 1".into(), map, rev: 0 });
+            maps.push(MapEntry { id: 1, title: "Mapa 1".into(), map, shelf: None, rev: 0 });
         }
     }
     let mut used = std::collections::HashSet::new();
@@ -1512,7 +1515,7 @@ impl CartographyState {
         } else {
             title.trim().to_owned()
         };
-        self.maps.push(MapEntry { id, title, map: CartographyMap::from_template(t, f, seed), rev: 0 });
+        self.maps.push(MapEntry { id, title, map: CartographyMap::from_template(t, f, seed), shelf: None, rev: 0 });
         let i = self.maps.len() - 1;
         self.select(i);
         i
@@ -1577,6 +1580,23 @@ impl CartographyState {
     /// Titulos de los mapas del `.novel`, en el orden de la mesa de trabajo.
     pub fn world_map_titles(&self) -> Vec<(usize, String)> {
         self.maps.iter().enumerate().map(|(i, e)| (i, e.title.clone())).collect()
+    }
+
+    /// Estantería de Mundo a la que pertenece un mapa (`None` = a la vista).
+    pub fn map_shelf(&self, i: usize) -> Option<String> {
+        self.maps
+            .get(i)
+            .and_then(|e| e.shelf.clone())
+            .filter(|s| !s.trim().is_empty())
+    }
+
+    /// Asigna (o quita, con `None`) la estantería de un mapa.
+    pub fn set_map_shelf(&mut self, i: usize, shelf: Option<String>) {
+        if let Some(e) = self.maps.get_mut(i) {
+            e.shelf = shelf
+                .map(|s| s.trim().to_owned())
+                .filter(|s| !s.is_empty());
+        }
     }
 }
 

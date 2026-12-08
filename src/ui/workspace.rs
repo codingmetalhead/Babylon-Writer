@@ -8,6 +8,18 @@ use crate::{
 };
 use eframe::egui::{self, Frame, Id, Pos2, Sense, Stroke, TextEdit, ViewportBuilder, ViewportId};
 
+/// Lo que se está arrastrando en el workbench.
+#[derive(Clone)]
+enum DragSource {
+    Entries {
+        section: WorkbenchSection,
+        indices: Vec<usize>,
+    },
+    Maps {
+        indices: Vec<usize>,
+    },
+}
+
 #[derive(Default, Clone)]
 struct WorkspaceState {
     renaming_target: Option<(WorkbenchSection, usize)>,
@@ -26,7 +38,7 @@ struct WorkspaceState {
     shelf_buf: String,
     focus_shelf_input: bool,
     /// Archivos que se están arrastrando hacia una estantería.
-    drag_source: Option<(WorkbenchSection, Vec<usize>)>,
+    drag_source: Option<DragSource>,
 }
 
 fn save_current_into_view(doc: &Document, view: &mut ViewSettings) {
@@ -647,7 +659,10 @@ fn item_row(
                 }
                 vec![idx]
             };
-            state.drag_source = Some((section, items));
+            state.drag_source = Some(DragSource::Entries {
+                section,
+                indices: items,
+            });
         }
         if resp.dragged() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
@@ -692,6 +707,134 @@ fn item_row(
                 *delete_batch = Some((section, selected));
                 ui.close_menu();
             }
+        });
+        Some(rect)
+    })
+    .inner
+}
+
+/// Fila de un mapa en la categoría Mundo.
+fn map_row(
+    ui: &mut egui::Ui,
+    idx: usize,
+    doc: &mut Document,
+    view: &mut ViewSettings,
+    state: &mut WorkspaceState,
+    indent: f32,
+) -> Option<egui::Rect> {
+    let theme = view.theme;
+    let tr = view.language.tr();
+    let input_id = Id::new("workspace_rename_map");
+
+    ui.horizontal(|ui| {
+        if indent > 0.0 {
+            ui.add_space(indent);
+        }
+        if state.renaming_map == Some(idx) {
+            let resp = ui.add(
+                TextEdit::singleline(&mut state.rename_buf)
+                    .id(input_id)
+                    .desired_width(ui.available_width().max(60.0)),
+            );
+            if state.focus_rename_input {
+                resp.request_focus();
+                state.focus_rename_input = false;
+            }
+            let enter = ui.input(|i| i.key_pressed(egui::Key::Enter));
+            let esc = ui.input(|i| i.key_pressed(egui::Key::Escape));
+            if enter || resp.lost_focus() {
+                let raw = state.rename_buf.clone();
+                view.cartography.rename_map(idx, &raw);
+                state.renaming_map = None;
+                doc.dirty = true;
+            } else if esc {
+                state.renaming_map = None;
+            }
+            return None;
+        }
+        let title = view
+            .cartography
+            .maps
+            .get(idx)
+            .map(|e| e.title.clone())
+            .unwrap_or_default();
+        let highlighted = view.preview_map == Some(idx);
+        let (rect, resp) = ui.allocate_exact_size(
+            egui::vec2(ui.available_width().max(60.0), 22.0),
+            Sense::click_and_drag(),
+        );
+        if highlighted || resp.hovered() {
+            ui.painter().rect_filled(rect, 4.0, color(theme.active));
+        }
+        let icon_c = egui::pos2(rect.left() + 10.0, rect.center().y);
+        art::paint_icon(
+            ui.painter(),
+            Icon::Map,
+            icon_c,
+            14.0,
+            if highlighted {
+                color(theme.text)
+            } else {
+                color(theme.muted)
+            },
+        );
+        ui.painter().text(
+            egui::pos2(rect.left() + 22.0, rect.center().y),
+            egui::Align2::LEFT_CENTER,
+            title,
+            egui::FontId::proportional(12.5),
+            if highlighted {
+                color(theme.text)
+            } else {
+                color(theme.muted)
+            },
+        );
+        if resp.clicked() {
+            view.preview_map = Some(idx);
+        }
+        if resp.double_clicked() {
+            state.renaming_map = Some(idx);
+            state.focus_rename_input = true;
+            state.rename_buf = view
+                .cartography
+                .maps
+                .get(idx)
+                .map(|e| e.title.clone())
+                .unwrap_or_default();
+        }
+        if resp.drag_started() {
+            state.drag_source = Some(DragSource::Maps { indices: vec![idx] });
+        }
+        if resp.dragged() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+        }
+        resp.context_menu(|ui| {
+            if ui.button(tr.wb_rename).clicked() {
+                state.renaming_map = Some(idx);
+                state.focus_rename_input = true;
+                state.rename_buf = view
+                    .cartography
+                    .maps
+                    .get(idx)
+                    .map(|e| e.title.clone())
+                    .unwrap_or_default();
+                ui.close_menu();
+            }
+            ui.menu_button(tr.wb_move_to_shelf, |ui| {
+                let names = view.shelf_names(WorkbenchSection::Worldbuilding).to_vec();
+                if ui.button(tr.wb_no_shelf).clicked() {
+                    view.cartography.set_map_shelf(idx, None);
+                    doc.dirty = true;
+                    ui.close_menu();
+                }
+                for name in names {
+                    if ui.button(&name).clicked() {
+                        view.cartography.set_map_shelf(idx, Some(name.clone()));
+                        doc.dirty = true;
+                        ui.close_menu();
+                    }
+                }
+            });
         });
         Some(rect)
     })
@@ -743,13 +886,12 @@ fn shelf_row(
         egui::vec2(ui.available_width().max(60.0), 20.0),
         Sense::click(),
     );
-    let drag_over = state
-        .drag_source
-        .as_ref()
-        .is_some_and(|(s, _)| *s == section)
-        && ui
-            .input(|i| i.pointer.interact_pos())
-            .is_some_and(|p| rect.contains(p));
+    let drag_over = state.drag_source.as_ref().is_some_and(|src| match src {
+        DragSource::Entries { section: s, .. } => *s == section,
+        DragSource::Maps { .. } => section == WorkbenchSection::Worldbuilding,
+    }) && ui
+        .input(|i| i.pointer.interact_pos())
+        .is_some_and(|p| rect.contains(p));
     if resp.hovered() || drag_over {
         ui.painter().rect_filled(rect, 4.0, color(theme.active));
     }
@@ -833,6 +975,12 @@ fn item_list(
     guide_x: f32,
 ) {
     let count = item_count(view, section);
+    // Los mapas viven en Mundo y también pueden ir en estanterías.
+    let maps: Vec<(usize, String)> = if section == WorkbenchSection::Worldbuilding {
+        view.cartography.world_map_titles()
+    } else {
+        Vec::new()
+    };
     // Estanterías declaradas + las que aparezcan en los ítems (proyectos viejos).
     let mut shelves = view.shelf_names(section).to_vec();
     for idx in 0..count {
@@ -842,7 +990,14 @@ fn item_list(
             }
         }
     }
-    if count == 0 && shelves.is_empty() {
+    for (mi, _) in &maps {
+        if let Some(sh) = view.cartography.map_shelf(*mi) {
+            if !shelves.contains(&sh) {
+                shelves.push(sh);
+            }
+        }
+    }
+    if count == 0 && shelves.is_empty() && maps.is_empty() {
         return;
     }
     let theme = view.theme;
@@ -879,6 +1034,14 @@ fn item_list(
                     root_rects.push(rect);
                 }
             }
+            for (mi, _) in &maps {
+                if view.cartography.map_shelf(*mi).is_some() {
+                    continue;
+                }
+                if let Some(rect) = map_row(ui, *mi, doc, view, state, 0.0) {
+                    root_rects.push(rect);
+                }
+            }
 
             // Estanterías: cada una con su cabecera plegable.
             for name in shelves.clone() {
@@ -887,8 +1050,23 @@ fn item_list(
                         view.item_shelf(section, i).as_deref() == Some(name.as_str())
                     })
                     .collect();
+                let map_indices: Vec<usize> = maps
+                    .iter()
+                    .filter(|(mi, _)| {
+                        view.cartography.map_shelf(*mi).as_deref() == Some(name.as_str())
+                    })
+                    .map(|(mi, _)| *mi)
+                    .collect();
                 let collapsed = shelf_is_collapsed(state, section, &name);
-                let header = shelf_row(ui, section, &name, indices.len(), doc, view, state);
+                let header = shelf_row(
+                    ui,
+                    section,
+                    &name,
+                    indices.len() + map_indices.len(),
+                    doc,
+                    view,
+                    state,
+                );
                 let mut rows = Vec::new();
                 if !collapsed {
                     for idx in indices {
@@ -911,6 +1089,11 @@ fn item_list(
                             rows.push(rect);
                         }
                     }
+                    for mi in map_indices {
+                        if let Some(rect) = map_row(ui, mi, doc, view, state, 14.0) {
+                            rows.push(rect);
+                        }
+                    }
                 }
                 if let Some(h) = header {
                     // Soltar un archivo arrastrado sobre la estantería.
@@ -919,11 +1102,28 @@ fn item_list(
                         .is_some_and(|p| h.contains(p));
                     let released = ui.input(|i| i.pointer.any_released());
                     if pointer_over && released {
-                        if let Some((from_section, items)) = state.drag_source.take() {
-                            if from_section == section {
-                                for i in items {
-                                    view.set_item_shelf(section, i, Some(name.clone()));
+                        if let Some(src) = state.drag_source.take() {
+                            let moved = match src {
+                                DragSource::Entries {
+                                    section: from_section,
+                                    indices,
+                                } if from_section == section => {
+                                    for i in indices {
+                                        view.set_item_shelf(section, i, Some(name.clone()));
+                                    }
+                                    true
                                 }
+                                DragSource::Maps { indices }
+                                    if section == WorkbenchSection::Worldbuilding =>
+                                {
+                                    for mi in indices {
+                                        view.cartography.set_map_shelf(mi, Some(name.clone()));
+                                    }
+                                    true
+                                }
+                                _ => false,
+                            };
+                            if moved {
                                 doc.dirty = true;
                                 if shelf_is_collapsed(state, section, &name) {
                                     toggle_shelf_collapsed(state, section, &name);
@@ -968,7 +1168,7 @@ fn item_list(
                         state.new_shelf = None;
                     }
                 });
-            } else if count > 0 {
+            } else if count > 0 || !maps.is_empty() {
                 let btn = ui.add(
                     egui::Label::new(
                         egui::RichText::new(format!("＋ {}", tr.wb_new_shelf))
@@ -1046,12 +1246,29 @@ fn item_list(
     }
 
     // Fantasma junto al puntero mientras se arrastra un archivo.
-    if let Some((drag_section, items)) = &state.drag_source {
-        if *drag_section == section {
-            if let (Some(&first), Some(pos)) =
-                (items.first(), ui.input(|i| i.pointer.interact_pos()))
+    if let Some(src) = &state.drag_source {
+        let label = match src {
+            DragSource::Entries {
+                section: drag_section,
+                indices,
+            } if *drag_section == section => indices
+                .first()
+                .map(|&first| format!("{} {}", icon, item_label(view, section, first))),
+            DragSource::Maps { indices } if section == WorkbenchSection::Worldbuilding => {
+                indices.first().map(|&mi| {
+                    let title = view
+                        .cartography
+                        .maps
+                        .get(mi)
+                        .map(|e| e.title.clone())
+                        .unwrap_or_default();
+                    format!("🗺 {title}")
+                })
+            }
+            _ => None,
+        };
+        if let (Some(text), Some(pos)) = (label, ui.input(|i| i.pointer.interact_pos())) {
             {
-                let text = format!("{} {}", icon, item_label(view, section, first));
                 let galley = ui.painter().layout_no_wrap(
                     text,
                     egui::FontId::proportional(12.5),
@@ -1127,20 +1344,37 @@ fn content(
             egui::pos2(ui.max_rect().left(), header.rect.top() - 2.0),
             egui::pos2(ui.max_rect().right(), header.rect.bottom() + 2.0),
         );
-        if state
-            .drag_source
-            .as_ref()
-            .is_some_and(|(s, _)| *s == section)
+        let drag_from_section = state.drag_source.as_ref().is_some_and(|src| match src {
+            DragSource::Entries { section: s, .. } => *s == section,
+            DragSource::Maps { .. } => section == WorkbenchSection::Worldbuilding,
+        });
+        if drag_from_section
             && ui
                 .input(|i| i.pointer.interact_pos())
                 .is_some_and(|p| header_bar.contains(p))
             && ui.input(|i| i.pointer.any_released())
         {
-            if let Some((_, items)) = state.drag_source.take() {
-                for i in items {
-                    view.set_item_shelf(section, i, None);
+            if let Some(src) = state.drag_source.take() {
+                match src {
+                    DragSource::Entries {
+                        section: from_section,
+                        indices,
+                    } if from_section == section => {
+                        for i in indices {
+                            view.set_item_shelf(section, i, None);
+                        }
+                        doc.dirty = true;
+                    }
+                    DragSource::Maps { indices }
+                        if section == WorkbenchSection::Worldbuilding =>
+                    {
+                        for mi in indices {
+                            view.cartography.set_map_shelf(mi, None);
+                        }
+                        doc.dirty = true;
+                    }
+                    _ => {}
                 }
-                doc.dirty = true;
             }
         }
         if section == WorkbenchSection::Worldbuilding {
@@ -1203,9 +1437,6 @@ fn content(
                 header_y,
                 spine_x + 11.0,
             );
-            if section == WorkbenchSection::Worldbuilding {
-                map_list(ui, doc, view, state, header_y, spine_x + 11.0);
-            }
         }
     }
 
@@ -1405,119 +1636,4 @@ fn content(
     }
 
     switch_to
-}
-
-/// Mapas del `.novel` listados en la categoria Mundo / Worldbuilding.
-fn map_list(
-    ui: &mut egui::Ui,
-    doc: &mut Document,
-    view: &mut ViewSettings,
-    state: &mut WorkspaceState,
-    header_y: f32,
-    guide_x: f32,
-) {
-    let maps = view.cartography.world_map_titles();
-    if maps.is_empty() {
-        return;
-    }
-    let theme = view.theme;
-    let tr = view.language.tr();
-    let mut row_rects: Vec<egui::Rect> = Vec::new();
-    let input_id = Id::new("workspace_rename_map");
-
-    ui.horizontal(|ui| {
-        ui.add_space(26.0);
-        ui.vertical(|ui| {
-            for (idx, title) in maps {
-                let highlighted = view.preview_map == Some(idx);
-                if state.renaming_map == Some(idx) {
-                    let resp = ui.add(
-                        TextEdit::singleline(&mut state.rename_buf)
-                            .id(input_id)
-                            .desired_width(ui.available_width().max(60.0)),
-                    );
-                    if state.focus_rename_input {
-                        resp.request_focus();
-                        state.focus_rename_input = false;
-                    }
-                    let enter = ui.input(|i| i.key_pressed(egui::Key::Enter));
-                    let esc = ui.input(|i| i.key_pressed(egui::Key::Escape));
-                    if enter || resp.lost_focus() {
-                        let raw = state.rename_buf.clone();
-                        view.cartography.rename_map(idx, &raw);
-                        state.renaming_map = None;
-                        doc.dirty = true;
-                    } else if esc {
-                        state.renaming_map = None;
-                    }
-                    continue;
-                }
-                let row_w = ui.available_width().max(60.0);
-                let (rect, resp) = ui.allocate_exact_size(egui::vec2(row_w, 22.0), Sense::click());
-                row_rects.push(rect);
-                if highlighted || resp.hovered() {
-                    ui.painter().rect_filled(rect, 4.0, color(theme.active));
-                }
-                let icon_c = egui::pos2(rect.left() + 10.0, rect.center().y);
-                art::paint_icon(
-                    ui.painter(),
-                    Icon::Map,
-                    icon_c,
-                    14.0,
-                    if highlighted { color(theme.text) } else { color(theme.muted) },
-                );
-                ui.painter().text(
-                    egui::pos2(rect.left() + 22.0, rect.center().y),
-                    egui::Align2::LEFT_CENTER,
-                    title,
-                    egui::FontId::proportional(12.5),
-                    if highlighted { color(theme.text) } else { color(theme.muted) },
-                );
-                if resp.clicked() {
-                    view.preview_map = Some(idx);
-                }
-                if resp.double_clicked() {
-                    state.renaming_map = Some(idx);
-                    state.focus_rename_input = true;
-                    state.rename_buf = view
-                        .cartography
-                        .maps
-                        .get(idx)
-                        .map(|e| e.title.clone())
-                        .unwrap_or_default();
-                }
-                resp.context_menu(|ui| {
-                    if ui.button(tr.wb_rename).clicked() {
-                        state.renaming_map = Some(idx);
-                        state.focus_rename_input = true;
-                        state.rename_buf = view
-                            .cartography
-                            .maps
-                            .get(idx)
-                            .map(|e| e.title.clone())
-                            .unwrap_or_default();
-                        ui.close_menu();
-                    }
-                });
-            }
-        });
-    });
-
-    if let Some(first) = row_rects.first() {
-        let stroke = Stroke::new(1.0_f32, color(theme.border));
-        let bottom = row_rects.last().map_or(first.bottom(), |r| r.bottom());
-        ui.painter().line_segment(
-            [egui::pos2(guide_x, header_y), egui::pos2(guide_x, bottom)],
-            stroke,
-        );
-        for rect in &row_rects {
-            ui.painter().line_segment(
-                [
-                    egui::pos2(guide_x, rect.center().y),
-                    egui::pos2((guide_x + 11.0).min(rect.left() - 1.0), rect.center().y),
-                ],
-                stroke,
-            );
-        }
-    }
 }
