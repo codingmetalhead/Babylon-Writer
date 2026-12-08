@@ -1,178 +1,151 @@
 # Babylon
 
 <p align="center">
-  <img src="source/babylon-banner.png" alt="Banner do Babylon" width="100%">
-</p>
-
-<p align="center">
   <a href="README.md">English</a> · <a href="README.es.md">Español</a> · <b>Português</b>
 </p>
 
-> **Babylon** *(Pré-Alpha)* — Um editor de texto ambicioso para fazer *worldbuilding* e criar histórias complexas. Organize e visualize seu mundo por meio de uma Torre de Babel construída desde os alicerces com folhas de papel que você mesmo escreve.
+> **Babylon** *(v1.0.0 Alpha)* — Um ambicioso editor de texto para worldbuilding e narrativas complexas. Organize e visualize seu mundo por meio de uma Torre de Babel construída do zero com folhas de papel escritas por você.
 
-O Babylon foi feito para escrever light novels e projetos de longo fôlego. Reúna em um só lugar sua história, seus personagens, seu *worldbuilding* e seus recursos, escreva em uma página ajustável e exporte texto limpo quando terminar.
+O Babylon foi feito para escrever light novels e projetos longos. Mantenha sua história, personagens, worldbuilding, notas e recursos em um só lugar, escreva em uma página ajustável, desenhe os mapas do seu mundo e exporte texto limpo quando terminar.
 
-## Primeiros passos
+**Status:** v1.0.0 Alpha. O desenvolvimento está ativo, então formatos, atalhos e recursos podem mudar.
 
-### 1. Instale
+## Recursos
 
-Execute o instalador, ou descompacte a versão portátil e abra o Babylon. Não são necessárias permissões de administrador.
+### Escrita
 
-1. **Escolha o idioma do instalador:** inglês, espanhol ou português.
-2. **Leia o acordo de licença.** O botão Next fica desabilitado até você aceitar.
-3. **Selecione "I accept the agreement"** e clique em **Next** para continuar.
+* **Editor por páginas:** escreva em uma página real com tamanho e margens ajustáveis, fonte, tamanho, espaçamento entre linhas, espaçamento entre letras, recuo, alinhamento, letras capitulares grandes, e cabeçalho/rodapé com marcadores para número de página, total de páginas e título. As estatísticas ao vivo mostram páginas, palavras e caracteres.
+* **Marcas de formatação no texto:** digite `**negrito**`, `//itálico//`, `__sublinhado__` e `~~tachado~~` diretamente, adicione quebras de página com `===`, e alinhe parágrafos com `:i:` (esquerda), `:c:` (centro), `:d:` (direita) ou `:j:` (justificado).
+* **Imagens em destaque:** coloque uma imagem dos seus recursos como imagem em destaque ou como página inteira.
+* **Localizar e substituir** (`Ctrl + H`), desfazer/refazer, e atalhos para travessões, aspas, quebras de página e separadores de cena.
+* **Zoom ancorado no cursor ou na seleção:** ao dar zoom, a visualização se mantém no cursor de texto ou na seleção, em vez de pular para o início da página. Cada painel mantém seu próprio zoom.
+* **Painéis divididos:** trabalhe com um, dois (lado a lado ou empilhados), três ou quatro painéis. Arraste abas entre os painéis.
+* **Modo foco:** oculte distrações com `F11`.
 
-<p align="center">
-  <img src="source/examples/installation/en/installation_1.png" alt="Seleção do idioma do instalador" width="32%">
-  <img src="source/examples/installation/en/installation_2.png" alt="Acordo de licença, não aceito" width="32%">
-  <img src="source/examples/installation/en/installation_3.png" alt="Acordo de licença, aceito" width="32%">
-</p>
+### Organização do projeto
 
-### 2. Escolha um projeto
+* **Árvore do projeto (bancada):** História (prólogo, capítulos, epílogo), Personagens, Mundo, Rascunhos, Esquema, Notas e Recursos, além de uma lixeira. Cada item aberto tem sua própria aba.
+* **Modelos de projeto:** Projeto em branco, Light novel (primeiro capítulo, ficha do protagonista e entrada de mundo prontos) ou Bíblia do mundo (fichas de personagens e entradas de mundo).
+* **Notas adesivas:** anexe notas a um ponto do seu texto.
+* **Recursos:** guarde imagens e arquivos de referência dentro do projeto.
+* **Visão de quadro:** veja o projeto inteiro como papéis fixados em um quadro e conectados por fios. Alterne a disposição entre Camadas, Grade e Por tipo, use a rolagem para dar zoom e clique em um papel para ir até ele.
+* **Pré-visualização de publicação:** uma visualização parecida com um livro, com capa, folha de rosto, sumário, capítulos e contracapa. O título, autor, frase de capa, sinopse, editora e ano ficam salvos dentro do projeto.
+* **Projetos `.novel`:** um único arquivo guarda seus capítulos, personagens, worldbuilding, mapas, abas abertas e configurações de página. O Babylon lembra seus últimos 8 projetos e pergunta antes de fechar com alterações não salvas.
+* **Exportar:** `Arquivo → Exportar` (`Ctrl + M`) gera texto limpo, sem marcas de formatação, etiquetas de alinhamento ou quebras de página.
 
-Na tela inicial, abra um projeto recente ou crie um novo.
+### Assistente de escrita com IA
 
-<p align="center">
-  <img src="source/examples/usage/pt/example_1.png" alt="Tela inicial Project Studio" width="80%">
-</p>
+* **Propostas de reescrita:** selecione uma passagem, um capítulo ou a novela inteira e descreva o que você quer. O assistente responde com propostas que você pode comparar lado a lado com o original.
+* **Seleções grandes:** seleções longas são divididas por parágrafos, então cada parte recebe sua própria proposta. Frases repetidas e propostas duplicadas são filtradas.
+* **Você tem o controle:** o documento só muda quando você clica em **Aplicar**. **Descartar** rejeita a proposta.
+* **Resumos automáticos:** ao abrir um projeto, o Babylon resume todos os documentos em ordem, do primeiro ao último. Os resumos ficam em uma seção oculta dentro do arquivo `.novel` que só o assistente lê, então não precisam ser gerados de novo toda vez que você abre o projeto.
+* **Privado e local:** tudo roda no seu computador por meio do [Ollama](https://ollama.com). O assistente pode ser desativado em **Preferências**, e o resto do Babylon funciona sem ele.
 
-### 3. Escolha um modelo
+### Cartografia
 
-Projeto em branco, Light novel (primeiro capítulo, ficha do protagonista e entrada de mundo prontos) ou Bíblia do mundo (fichas de personagens e entradas de mundo). Depois dê um nome ao seu projeto.
+* **Mapas no estilo vinheta antiga:** costas fractais, contornos a tinta, ondas no mar, vinheta de pergaminho, moldura antiga, rosa dos ventos, linhas de rumo e uma grade náutica opcional.
+* **Pincel de terreno:** adicione ou remova terra e modele a costa; ajuste a rugosidade da costa, os ilhéus, as ondas do mar e a intensidade da vinheta.
+* **Carimbos com contorno a tinta:** montanhas, cordilheiras, colinas, árvores, florestas, castelos, torres, vilas, navios, coroas, estandartes e caveiras, colocados um a um ou espalhados com um pincel.
+* **Rótulos:** estilos para regiões, lugares e mares, com molduras (cartela, faixa e rolo).
+* **Rolo do título:** o título do mapa aparece em um elegante rolo de papel acima da folha, então nunca cobre o mapa. Você pode adicionar um subtítulo opcional.
+* **Tamanhos de folha:** Vertical, Horizontal, Horizontal grande e Vertical grande. Mudar o tamanho não estica nem encolhe seu mapa.
+* **Bancada de mapas:** um painel esquerdo lista todos os mapas do projeto, com renomear, duplicar e excluir. **Novo mapa** oferece modelos (Vazio, Ilha, Continente e Arquipélago) com pré-visualização e um botão de nova semente.
+* **Duas visões:** **Normal** para editar e **Vista múltipla**, que mostra cada mapa em um elegante cartão de papel com seu título.
+* **Mapas em Mundo:** os mapas aparecem na árvore do projeto, em **Mundo**. Ao clicar em um, abre-se uma pré-visualização somente leitura na aba principal sem sair do editor, e **Editar na Cartografia** leva você ao editor do mapa.
 
-<p align="center">
-  <img src="source/examples/usage/pt/example_2.png" alt="Seleção de modelo" width="80%">
-</p>
+### Personalização
 
-### 4. Escolha seu idioma e escreva
+* **Idiomas:** inglês, espanhol e português, alteráveis a qualquer momento em **Preferências**.
+* **Temas:** Babylon, Escuro, Meia-noite e Claro, ou defina suas próprias cores.
+* **Fontes:** copie arquivos `.ttf` ou `.otf` para a pasta `fonts/` ao lado do Babylon para usá-los no seu manuscrito.
+* **Painéis:** mostre, oculte ou faça flutuar os painéis esquerdo e direito.
+* **Atualizações:** o Babylon avisa quando uma nova versão está disponível. Você pode desativar isso em Preferências.
 
-O Babylon inicia em inglês. Mude quando quiser em **Preferências**. Depois escolha uma seção à esquerda, crie itens com `+` e comece a digitar. Salve com `Ctrl + S`.
-
-## Como usar o Babylon
-
-### Organize seu projeto
-
-Seu projeto tem quatro seções: **Story**, **Characters**, **Worldbuilding** e **Resources**. Clique em `+` ao lado de uma seção para adicionar um item. Cada item aberto aparece como uma aba, assim você pode alternar entre um capítulo, uma ficha de personagem e uma nota do mundo sem perder o lugar.
-
-### Escreva e formate
-
-Escreva diretamente na página. Use o painel de formato à direita para ajustar tamanho da página e margens, fonte, tamanho, espaçamento entre linhas, espaçamento entre letras, recuo, alinhamento, cabeçalho e rodapé, e para ver suas estatísticas (páginas, palavras, caracteres).
-
-<p align="center">
-  <img src="source/examples/usage/pt/example_3.png" alt="Editor com página e painel de formato" width="100%">
-</p>
-
-Abra ou oculte os painéis laterais com os dois botões no canto superior direito da barra de menu:
-
-* **Clique esquerdo** para mostrar ou ocultar um painel.
-* **Clique direito** para torná-lo flutuante ou acoplá-lo de volta. Um pequeno ponto indica um painel flutuante.
-
-Use o menu **Inserir** ou os atalhos abaixo para adicionar aspas, travessões, quebras de página e separadores de cena.
-
-### Marcas de formatação
-
-Digite-as diretamente no texto:
-
-| O que você quer | Como digitar |
-| ----- | ----- |
-| Negrito | `**negrito**` |
-| Itálico | `//itálico//` |
-| Sublinhado | `__sublinhado__` |
-| Tachado | `~~tachado~~` |
-| Quebra de página | `===` em uma linha própria |
-| Alinhamento de parágrafo | Comece o parágrafo com `:i:` (esquerda), `:c:` (centro), `:d:` (direita) ou `:j:` (justificado) |
-
-### Cabeçalho e rodapé
-
-No painel de formato você pode adicionar cabeçalho, subtítulo e rodapé. Estes curingas são substituídos automaticamente: `{pagina}` (número da página), `{total}` (total de páginas) e `{titulo}` (título).
-
-### Trabalhe com várias abas ao mesmo tempo
-
-Mude a opção **Distribuição** na barra inferior para dividir o editor em dois painéis (lado a lado ou empilhados). Arraste abas entre os painéis, ou use o menu ⋮ de um painel para escolher qual aba ele mostra. Cada painel mantém seu próprio zoom; o zoom afeta o painel que está sob o cursor.
+## Capturas de tela
 
 <p align="center">
-  <img src="source/examples/usage/pt/example_4.png" alt="Dois painéis lado a lado" width="100%">
+  <img src="docs/screenshots/editor-workspace.png" alt="Editor de escrita com a árvore do projeto e o painel de formato" width="100%"><br>
+  <i>Editor de escrita com a árvore do projeto à esquerda e o painel de formato à direita.</i>
 </p>
-
-### Alterne entre as visualizações
-
-Use a barra vertical à esquerda:
-
-* **Workspace:** Escreva na página.
-* **Board:** Veja seu projeto como um quadro de papéis ligados por fios. Use a roda do mouse para aproximar e afastar, e clique em um papel para ir até ele.
 
 <p align="center">
-  <img src="source/examples/usage/pt/example_5.png" alt="Visão geral do modo Board" width="100%">
+  <img src="docs/screenshots/split-panes.png" alt="Dois painéis do editor lado a lado" width="100%"><br>
+  <i>Painéis divididos: dois documentos lado a lado.</i>
 </p>
-
-Ao selecionar um papel, aparece um cartão na parte inferior com seu título e sua seção. Clique em **Open in editor** para editá-lo, ou em **Overview** (ou pressione `Esc`) para voltar ao quadro completo.
 
 <p align="center">
-  <img src="source/examples/usage/pt/example_6.png" alt="Modo Board com zoom em um papel" width="100%">
+  <img src="docs/screenshots/themes-dark.png" alt="Tema escuro" width="100%"><br>
+  <i>Tema escuro.</i>
 </p>
 
-### Exporte
+<p align="center">
+  <img src="docs/screenshots/board-view.png" alt="Visão de quadro com papéis conectados por fios" width="100%"><br>
+  <i>Visão de quadro: seu projeto como papéis conectados por fios.</i>
+</p>
 
-Escolha **Arquivo → Exportar** (`Ctrl + M`) para obter texto limpo, sem marcas de formatação, etiquetas de alinhamento nem quebras de página, pronto para publicar ou colar em outro lugar.
+<p align="center">
+  <img src="docs/screenshots/publication-preview.png" alt="Pré-visualização de publicação mostrando a capa de um livro" width="100%"><br>
+  <i>Pré-visualização de publicação com capa, sumário e capítulos.</i>
+</p>
 
-### Personalize
+<p align="center">
+  <img src="docs/screenshots/ai-assistant.png" alt="Assistente de escrita com IA mostrando uma proposta comparada com o texto original" width="100%"><br>
+  <i>Assistente de escrita com IA: uma proposta comparada com o original, aplicada somente quando você clica em Aplicar.</i>
+</p>
 
-* **Temas:** Em **Preferências**, escolha Escuro, Meia-noite ou Claro, ou defina suas próprias cores.
-* **Fontes:** Copie arquivos `.ttf` ou `.otf` para a pasta `fonts/` ao lado do Babylon para usá-los no seu manuscrito.
-* **Atualizações:** O Babylon avisa quando há uma nova versão. Você pode desativar isso em Preferências.
-* **Modo de concentração:** Pressione `F11` para ocultar distrações e `Esc` para voltar.
+<p align="center">
+  <img src="docs/screenshots/cartography-editor.png" alt="Editor de cartografia com um mapa no estilo vinheta antiga" width="100%"><br>
+  <i>Editor de cartografia: mapa no estilo vinheta antiga com o rolo do título acima da folha.</i>
+</p>
 
-### Seus arquivos
+<p align="center">
+  <img src="docs/screenshots/map-workbench-multiple-view.png" alt="Bancada de mapas na vista múltipla" width="100%"><br>
+  <i>Bancada de mapas, vista múltipla.</i>
+</p>
 
-* Os projetos são salvos como arquivos `.novel`, que mantêm juntos seus capítulos, personagens, *worldbuilding*, abas abertas e configurações de página.
-* Projetos de texto antigos ainda abrem, e suas configurações salvas são recuperadas automaticamente.
-* O Babylon lembra dos seus últimos 8 projetos e remove os que não existem mais.
-* Se você tentar fechar com alterações não salvas, o Babylon pergunta antes.
+<p align="center">
+  <img src="docs/screenshots/new-map-templates.png" alt="Diálogo de novo mapa com modelos" width="100%"><br>
+  <i>Novo mapa com modelos e tamanhos de folha.</i>
+</p>
 
-## Atalhos de teclado
+<p align="center">
+  <img src="docs/screenshots/world-map-preview.png" alt="Pré-visualização somente leitura de um mapa na aba principal" width="100%"><br>
+  <i>Pré-visualização somente leitura de um mapa a partir da categoria Mundo.</i>
+</p>
 
-### Arquivos e exportação
+## Requisitos da IA
 
-| Atalho | Ação |
-| ----- | ----- |
-| `Ctrl + N` / `Ctrl + O` / `Ctrl + S` | Novo / Abrir / Salvar |
-| `Ctrl + Shift + S` | Salvar como |
-| `Ctrl + M` | Exportar texto limpo |
+O assistente de IA e os resumos automáticos rodam localmente com o [Ollama](https://ollama.com). Inicie o Ollama e instale os modelos:
 
-### Formatação, pontuação e estrutura
+```bash
+ollama pull qwen2.5:7b   # chat e propostas de escrita
+ollama pull qwen3:8b     # resumos
+```
 
-| Atalho | Ação |
-| ----- | ----- |
-| `Ctrl + L` / `Ctrl + E` / `Ctrl + R` / `Ctrl + J` | Alinhar à esquerda / centro / direita / justificado |
-| `Tab` | Recuo manual |
-| `Ctrl + G` | Inserir travessão (`—`) |
-| `Ctrl + 1` .. `Ctrl + 4` | Inserir `「」`, `『』`, `«»`, `…` |
-| `Ctrl + Enter` | Inserir quebra de página (`===`) |
-| `Ctrl + Shift + Enter` | Inserir separador de cena |
+Sem o Ollama, o resto do Babylon funciona normalmente. A qualidade das propostas em seleções grandes depende do tamanho do modelo que você usa.
 
-### Visualização e foco
+## Instalação
 
-| Atalho | Ação |
-| ----- | ----- |
-| `Ctrl + +/-` ou `Ctrl + roda` | Ajustar o zoom da página |
-| `F11` / `Esc` | Entrar / sair do modo de concentração |
+Execute o instalador, ou descompacte a versão portátil e abra o Babylon. Não são necessários direitos de administrador.
+
+Na tela inicial, abra um projeto recente ou crie um novo. Escolha um modelo (Projeto em branco, Light novel ou Bíblia do mundo) e dê um nome ao seu projeto. O Babylon inicia em inglês; altere quando quiser em **Preferências**.
 
 ## Compilar a partir do código-fonte
 
-Instale o *toolchain* do **Rust** e execute:
+Instale o conjunto de ferramentas do **Rust** e execute:
 
 ```bash
 cargo run --release
 ```
 
-Para criar o `.zip` portátil e o instalador no Windows (requer Inno Setup):
+Para compilar sem o assistente de IA: `cargo build --release --no-default-features` (ver `REMOVE_AI.md`).
+
+Para criar o `.zip` portátil e o instalador no Windows (requer o Inno Setup):
 
 ```powershell
 .\build-release.ps1
 ```
 
-## Status do projeto
+## Licença
 
-* **Fase:** Pré-Alpha. O desenvolvimento está ativo, então formatos, atalhos e recursos podem mudar.
-* **Criador:** Metal
-* **Licença:** MIT
+[MIT](LICENSE.md). Criado por Metal.
