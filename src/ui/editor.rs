@@ -1270,7 +1270,13 @@ pub fn show_in(
                 };
             pages = count;
 
-            let chapter_map = chapter_indices_by_page(&doc.text, count);
+            // Los encabezados "# " del texto solo son capítulos en Historia. En las
+            // demás secciones la banda de título edita el título del documento.
+            let chapter_map = if view.active_section == Some(WorkbenchSection::Story) {
+                chapter_indices_by_page(&doc.text, count)
+            } else {
+                Default::default()
+            };
             let show_default_first = chapter_map.is_empty() && doc.format.header_on_first;
 
             let content_h = count as f32 * (m.page_h + PAGE_GAP) + PAGE_GAP;
@@ -1391,6 +1397,30 @@ pub fn show_in(
                                 title_hint,
                                 dirty,
                             );
+
+                            // El nombre del elemento en el workbench sigue al título
+                            // del documento mientras se escribe.
+                            if let (Some(section), Some(idx)) =
+                                (view.active_section, view.active_index)
+                            {
+                                match section {
+                                    WorkbenchSection::Story => {
+                                        if let Some(ch) = view.chapters.get_mut(idx) {
+                                            if ch.title != doc.format.header {
+                                                ch.title = doc.format.header.clone();
+                                            }
+                                        }
+                                    }
+                                    WorkbenchSection::Resources => {}
+                                    _ => {
+                                        if let Some(item) = view.entry_mut(section, idx) {
+                                            if item.title != doc.format.header {
+                                                item.title = doc.format.header.clone();
+                                            }
+                                        }
+                                    }
+                                }
+                            }
 
                             if show_subtitle {
                                 draw_editable_band(
