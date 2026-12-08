@@ -223,6 +223,7 @@ pub fn show(ctx: &Context, view: &mut ViewSettings) -> bool {
         egui::CentralPanel::default()
             .frame(Frame::new().fill(DESK))
             .show(ctx, |ui| {
+                ctx.data_mut(|d| d.insert_temp(Id::new("cartography_center_rect"), ui.max_rect()));
                 multi_view(ui, &mut view.cartography, lang, &thumbs);
             });
     } else if has_map {
@@ -246,12 +247,14 @@ pub fn show(ctx: &Context, view: &mut ViewSettings) -> bool {
         egui::CentralPanel::default()
             .frame(Frame::new().fill(DESK))
             .show(ctx, |ui| {
+                ctx.data_mut(|d| d.insert_temp(Id::new("cartography_center_rect"), ui.max_rect()));
                 changed |= canvas(ui, &mut view.cartography, theme, lang);
             });
     } else {
         egui::CentralPanel::default()
             .frame(Frame::new().fill(DESK))
             .show(ctx, |ui| {
+                ctx.data_mut(|d| d.insert_temp(Id::new("cartography_center_rect"), ui.max_rect()));
                 empty_hint(ui, &mut view.cartography, lang, theme);
             });
     }
@@ -599,56 +602,92 @@ fn new_map_dialog(ctx: &Context, st: &mut CartographyState, lang: Language, them
         return false;
     };
     let mut create = false;
+    let mut cancel = false;
     let mut seed = st.new_seed;
-    let mut cancel = ctx.input(|i| i.key_pressed(Key::Escape));
-    egui::Window::new(t(lang, "Nuevo mapa", "New map", "Novo mapa"))
-        .collapsible(false)
-        .resizable(false)
-        .anchor(egui::Align2::CENTER_CENTER, vec2(0.0, 0.0))
-        .default_width(300.0)
+    // La web repinta solo bajo demanda; con repintado continuo el modal se
+    // recoloca centrado en cuanto conoce su tamaño real.
+    ctx.request_repaint();
+    let screen = ctx.screen_rect();
+    // El diálogo se centra en el lienzo (sin el panel de herramientas), para
+    // que el texto de fondo quede tapado y no asome por un costado.
+    let canvas = ctx
+        .data(|d| d.get_temp::<Rect>(Id::new("cartography_center_rect")))
+        .unwrap_or(screen)
+        .intersect(screen);
+    let offset = canvas.center() - screen.center();
+    // En la web el alto de la ventana puede ser pequeño: limitamos el ancho y
+    // dejamos que el contenido se desplace para que el diálogo quede centrado.
+    let max_w = (canvas.width() - 48.0).clamp(240.0, 340.0);
+    let max_h = (canvas.height() - 88.0).max(180.0);
+    let id = Id::new("new_map_dialog");
+    let area = egui::Modal::default_area(id).anchor(Align2::CENTER_CENTER, offset);
+    let modal = egui::Modal::new(id)
+        .area(area)
+        .backdrop_color(Color32::from_black_alpha(150))
+        .frame(Frame::window(&ctx.style()))
         .show(ctx, |ui| {
-            ui.label(RichText::new(t(lang, "Título", "Title", "Título")).size(10.5).color(color(theme.muted)));
-            let r = ui.add(egui::TextEdit::singleline(&mut title).desired_width(f32::INFINITY));
-            if r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
-                create = true;
-            }
-            ui.add_space(6.0);
-            ui.label(RichText::new(t(lang, "Plantilla", "Template", "Modelo")).size(10.5).color(color(theme.muted)));
-            let items: Vec<(MapTemplate, &str)> = MapTemplate::ALL.iter().map(|&m| (m, template_name(m, lang))).collect();
-            chip_row(ui, &items, &mut template, theme);
-            if template != MapTemplate::Empty {
-                ui.add_space(4.0);
-                ui.horizontal(|ui| {
-                    if ui
-                        .button(RichText::new(t(lang, "Nueva semilla", "New seed", "Nova semente")).size(11.0))
-                        .clicked()
-                    {
-                        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            ui.set_max_width(max_w);
+            egui::ScrollArea::vertical()
+                .max_height(max_h)
+                .auto_shrink([false, true])
+                .show(ui, |ui| {
+                    ui.label(
+                        RichText::new(t(lang, "Nuevo mapa", "New map", "Novo mapa"))
+                            .size(14.0)
+                            .strong()
+                            .color(color(theme.text)),
+                    );
+                    ui.add_space(6.0);
+                    ui.label(RichText::new(t(lang, "Título", "Title", "Título")).size(10.5).color(color(theme.muted)));
+                    let r = ui.add(egui::TextEdit::singleline(&mut title).desired_width(f32::INFINITY));
+                    if r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
+                        create = true;
                     }
-                    ui.label(RichText::new(format!("#{:05}", seed % 100_000)).size(10.0).color(color(theme.muted)));
+                    ui.add_space(6.0);
+                    ui.label(RichText::new(t(lang, "Plantilla", "Template", "Modelo")).size(10.5).color(color(theme.muted)));
+                    let items: Vec<(MapTemplate, &str)> = MapTemplate::ALL.iter().map(|&m| (m, template_name(m, lang))).collect();
+                    chip_row(ui, &items, &mut template, theme);
+                    if template != MapTemplate::Empty {
+                        ui.add_space(4.0);
+                        ui.horizontal(|ui| {
+                            if ui
+                                .button(RichText::new(t(lang, "Nueva semilla", "New seed", "Nova semente")).size(11.0))
+                                .clicked()
+                            {
+                                seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                            }
+                            ui.label(RichText::new(format!("#{:05}", seed % 100_000)).size(10.0).color(color(theme.muted)));
+                        });
+                    }
+                    ui.add_space(4.0);
+                    let tex = template_preview(ui.ctx(), template, format, seed);
+                    let (mw, mh) = format.cells();
+                    let ratio = mh as f32 / mw as f32;
+                    // La vista previa se adapta al alto disponible de la pantalla.
+                    let prev_h = (screen.height() * 0.30).clamp(90.0, 200.0);
+                    let prev_w = (prev_h / ratio).min(max_w - 32.0).max(90.0);
+                    ui.add(egui::Image::new((tex.id(), vec2(prev_w, prev_w * ratio))));
+                    ui.add_space(6.0);
+                    ui.label(RichText::new(t(lang, "Hoja", "Sheet", "Folha")).size(10.5).color(color(theme.muted)));
+                    let items: Vec<(SheetFormat, &str)> = SheetFormat::ALL.iter().map(|&f| (f, sheet_name(f, lang))).collect();
+                    chip_row(ui, &items, &mut format, theme);
+                    ui.add_space(10.0);
+                    ui.horizontal(|ui| {
+                        if ui
+                            .add(egui::Button::new(RichText::new(t(lang, "Crear", "Create", "Criar")).color(color(theme.text))).fill(color(theme.accent)))
+                            .clicked()
+                        {
+                            create = true;
+                        }
+                        if ui.button(t(lang, "Cancelar", "Cancel", "Cancelar")).clicked() {
+                            cancel = true;
+                        }
+                    });
                 });
-            }
-            ui.add_space(4.0);
-            let tex = template_preview(ui.ctx(), template, format, seed);
-            let (mw, mh) = format.cells();
-            ui.add(egui::Image::new((tex.id(), vec2(250.0, 250.0 * mh as f32 / mw as f32))));
-            ui.add_space(6.0);
-            ui.label(RichText::new(t(lang, "Hoja", "Sheet", "Folha")).size(10.5).color(color(theme.muted)));
-            let items: Vec<(SheetFormat, &str)> = SheetFormat::ALL.iter().map(|&f| (f, sheet_name(f, lang))).collect();
-            chip_row(ui, &items, &mut format, theme);
-            ui.add_space(10.0);
-            ui.horizontal(|ui| {
-                if ui
-                    .add(egui::Button::new(RichText::new(t(lang, "Crear", "Create", "Criar")).color(color(theme.text))).fill(color(theme.accent)))
-                    .clicked()
-                {
-                    create = true;
-                }
-                if ui.button(t(lang, "Cancelar", "Cancel", "Cancelar")).clicked() {
-                    cancel = true;
-                }
-            });
         });
+    if modal.should_close() {
+        cancel = true;
+    }
     st.new_seed = seed;
     if create {
         st.new_dialog = None;
