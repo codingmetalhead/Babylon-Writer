@@ -56,3 +56,8 @@ winresource = "0.1"
 lto = true
 codegen-units = 1
 strip = true
+
+# Desarrollo y pruebas: sin símbolos de depuración. El código no los necesita
+# y así target\debug (cargo check/test) ocupa bastante menos.
+[profile.dev]
+debug = false
