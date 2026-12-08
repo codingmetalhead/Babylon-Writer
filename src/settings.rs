@@ -454,6 +454,7 @@ pub enum TrashedItem {
     Outline(WorkbenchEntry),
     Note(WorkbenchEntry),
     Resource(ResourceItem),
+    Map(crate::cartography::MapEntry),
 }
 
 impl TrashedItem {
@@ -494,6 +495,7 @@ impl TrashedItem {
                 WorkbenchSection::Resources.item_icon(),
                 r.display_name()
             ),
+            Self::Map(m) => format!("🗺 {}", m.title),
         }
     }
 }
@@ -1629,6 +1631,28 @@ impl ViewSettings {
         count
     }
 
+    /// Mueve varios mapas a la papelera (conservando su orden relativo).
+    /// Devuelve cuántos se movieron.
+    pub fn move_maps_to_trash(&mut self, indices: &[usize]) -> usize {
+        let mut idxs = indices.to_vec();
+        idxs.sort_unstable();
+        idxs.dedup();
+
+        let mut moved = Vec::new();
+        // De mayor a menor índice para que los índices pendientes no se desplacen.
+        for &i in idxs.iter().rev() {
+            if let Some(entry) = self.cartography.take_map(i) {
+                moved.push(TrashedItem::Map(entry));
+            }
+        }
+        moved.reverse();
+        let count = moved.len();
+        self.trash.extend(moved);
+        self.preview_map = None;
+        self.selection.clear();
+        count
+    }
+
     /// Quita de la papelera los índices dados y devuelve los ítems (en su orden original).
     fn take_from_trash(&mut self, indices: &[usize]) -> Vec<TrashedItem> {
         let mut idxs = indices.to_vec();
@@ -1675,6 +1699,9 @@ impl ViewSettings {
                 }
                 TrashedItem::Resource(r) => {
                     self.resources.push(r);
+                }
+                TrashedItem::Map(m) => {
+                    self.cartography.push_restored_map(m);
                 }
             }
         }

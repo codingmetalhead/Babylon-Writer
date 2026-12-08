@@ -1847,16 +1847,11 @@ fn content(
         doc.dirty = true;
     }
 
-    // Borrar mapas seleccionados (no viven en la papelera).
+    // Mover mapas seleccionados a la papelera (igual que el resto de archivos).
     if let Some(mut maps) = delete_maps {
         maps.sort_unstable();
         maps.dedup();
-        if !maps.is_empty() {
-            for mi in maps.into_iter().rev() {
-                view.cartography.delete_map(mi);
-            }
-            view.preview_map = None;
-            view.selection.clear();
+        if view.move_maps_to_trash(&maps) > 0 {
             doc.status.clear();
             doc.dirty = true;
         }

@@ -1537,6 +1537,37 @@ impl CartographyState {
         Some(i + 1)
     }
 
+    /// Saca un mapa de la lista (para mandarlo a la papelera) y ajusta el activo.
+    pub fn take_map(&mut self, i: usize) -> Option<MapEntry> {
+        if i >= self.maps.len() {
+            return None;
+        }
+        let entry = self.maps.remove(i);
+        match self.active {
+            Some(a) if a == i => {
+                self.active = None;
+                self.replace_map(CartographyMap::new());
+            }
+            Some(a) if a > i => self.active = Some(a - 1),
+            _ => {}
+        }
+        self.renaming = None;
+        self.confirm_delete = None;
+        Some(entry)
+    }
+
+    /// Devuelve un mapa de la papelera a la lista, al final y con id único.
+    pub fn push_restored_map(&mut self, mut entry: MapEntry) {
+        let mut used = std::collections::HashSet::new();
+        for m in &self.maps {
+            used.insert(m.id);
+        }
+        if entry.id == 0 || !used.insert(entry.id) {
+            entry.id = self.maps.iter().map(|m| m.id).max().unwrap_or(0) + 1;
+        }
+        self.maps.push(entry);
+    }
+
     pub fn delete_map(&mut self, i: usize) {
         if i >= self.maps.len() {
             return;
