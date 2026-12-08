@@ -7,6 +7,7 @@ use std::{
     fs,
     io::{self, Read, Write},
     path::{Path, PathBuf},
+    sync::{Mutex, MutexGuard, OnceLock},
 };
 
 /// Cabecera mágica exclusiva del formato `.novel`.
@@ -133,6 +134,7 @@ pub fn decode_novel_bytes(bytes: &[u8]) -> io::Result<NovelProjectData> {
 }
 
 pub fn read_novel_file(path: &Path) -> io::Result<NovelProjectData> {
+    let _g = novel_io();
     let mut file = fs::File::open(path)?;
     let mut bytes = Vec::new();
     file.read_to_end(&mut bytes)?;
@@ -145,6 +147,11 @@ pub fn write_novel_file(path: &Path, data: &NovelProjectData) -> io::Result<()> 
 
 /// Escritura atómica de un .novel ya codificado (tmp + rename).
 pub fn write_novel_encoded(path: &Path, encoded: &[u8]) -> io::Result<()> {
+    let _g = novel_io();
+    write_novel_encoded_unlocked(path, encoded)
+}
+
+fn write_novel_encoded_unlocked(path: &Path, encoded: &[u8]) -> io::Result<()> {
     // Primero el temporal y luego reemplazo, para que un cierre inesperado
     // no deje el .novel truncado.
     let file_name = path
@@ -167,6 +174,202 @@ pub fn write_novel_encoded(path: &Path, encoded: &[u8]) -> io::Result<()> {
     }
     Ok(())
 }
+// ───────── actualización de un solo campo (`ai_summaries`) sin reserializar el resto ─────────
+
+/// Candado de E/S de los `.novel`: el guardado normal y la escritura de resúmenes en segundo
+/// plano no se pisan (en Windows el reemplazo es borrar + renombrar).
+fn novel_io() -> MutexGuard<'static, ()> {
+    static L: OnceLock<Mutex<()>> = OnceLock::new();
+    L.get_or_init(|| Mutex::new(()))
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+}
+
+fn invalid(msg: &str) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, msg)
+}
+
+fn skip_ws(b: &[u8], mut i: usize) -> usize {
+    while i < b.len() && matches!(b[i], b' ' | b'\n' | b'\r' | b'\t') {
+        i += 1;
+    }
+    i
+}
+
+/// `i` apunta a la comilla inicial; devuelve el índice siguiente a la comilla final.
+fn skip_string(b: &[u8], mut i: usize) -> Option<usize> {
+    if b.get(i) != Some(&b'"') {
+        return None;
+    }
+    i += 1;
+    while i < b.len() {
+        match b[i] {
+            b'\\' => i += 2,
+            b'"' => return Some(i + 1),
+            _ => i += 1,
+        }
+    }
+    None
+}
+
+/// `i` apunta al inicio de un valor; devuelve el índice siguiente a su último byte.
+fn skip_value(b: &[u8], i: usize) -> Option<usize> {
+    match *b.get(i)? {
+        b'"' => skip_string(b, i),
+        b'{' | b'[' => {
+            let mut depth = 0usize;
+            let mut j = i;
+            while j < b.len() {
+                match b[j] {
+                    b'"' => {
+                        j = skip_string(b, j)?;
+                        continue;
+                    }
+                    b'{' | b'[' => depth += 1,
+                    b'}' | b']' => {
+                        depth -= 1;
+                        if depth == 0 {
+                            return Some(j + 1);
+                        }
+                    }
+                    _ => {}
+                }
+                j += 1;
+            }
+            None
+        }
+        _ => {
+            let mut j = i;
+            while j < b.len() && !matches!(b[j], b',' | b'}' | b']' | b' ' | b'\n' | b'\r' | b'\t') {
+                j += 1;
+            }
+            (j > i).then_some(j)
+        }
+    }
+}
+
+struct Member {
+    key: String,
+    /// Desde la comilla inicial de la clave hasta el final del valor.
+    start: usize,
+    end: usize,
+}
+
+/// Miembros del objeto raíz y posición de su `}` de cierre.
+fn root_members(b: &[u8]) -> Option<(Vec<Member>, usize)> {
+    let mut i = skip_ws(b, 0);
+    if b.get(i) != Some(&b'{') {
+        return None;
+    }
+    i += 1;
+    let mut out = Vec::new();
+    loop {
+        i = skip_ws(b, i);
+        match b.get(i)? {
+            b'}' => return Some((out, i)),
+            b',' => {
+                i += 1;
+                continue;
+            }
+            b'"' => {}
+            _ => return None,
+        }
+        let start = i;
+        let key_end = skip_string(b, i)?;
+        let key: String = serde_json::from_slice(&b[start..key_end]).ok()?;
+        i = skip_ws(b, key_end);
+        if b.get(i) != Some(&b':') {
+            return None;
+        }
+        i = skip_ws(b, i + 1);
+        let end = skip_value(b, i)?;
+        out.push(Member { key, start, end });
+        i = end;
+    }
+}
+
+/// Devuelve el payload JSON con solo `ai_summaries` cambiado (o quitado si es `None`).
+fn splice_ai_summaries(payload: &[u8], summaries: Option<&serde_json::Value>) -> Option<Vec<u8>> {
+    let (members, close) = root_members(payload)?;
+    let found = members.iter().position(|m| m.key == "ai_summaries");
+    let mut out = payload.to_vec();
+    match (found, summaries) {
+        (Some(k), Some(v)) => {
+            let m = &members[k];
+            let colon = payload[m.start..m.end].iter().position(|&c| c == b':')?;
+            let vstart = skip_ws(payload, m.start + colon + 1);
+            let vbytes = serde_json::to_vec_pretty(v).ok()?;
+            out.splice(vstart..m.end, vbytes);
+        }
+        (Some(k), None) => {
+            if k > 0 {
+                // Desde el final del miembro anterior (se lleva la coma que los separa).
+                out.drain(members[k - 1].end..members[k].end);
+            } else if members.len() > 1 {
+                // Primer miembro: se quita también la coma que lo sigue.
+                let mut e = skip_ws(payload, members[k].end);
+                if payload.get(e) == Some(&b',') {
+                    e += 1;
+                }
+                out.drain(members[k].start..e);
+            } else {
+                out.drain(members[k].start..members[k].end);
+            }
+        }
+        (None, Some(v)) => {
+            let vbytes = serde_json::to_vec_pretty(v).ok()?;
+            let mut ins = Vec::new();
+            if let Some(last) = members.last() {
+                ins.extend_from_slice(b",\n  ");
+                ins.extend_from_slice(b"\"ai_summaries\": ");
+                ins.extend_from_slice(&vbytes);
+                out.splice(last.end..last.end, ins);
+            } else {
+                ins.extend_from_slice(b"\n  \"ai_summaries\": ");
+                ins.extend_from_slice(&vbytes);
+                ins.push(b'\n');
+                out.splice(close..close, ins);
+            }
+        }
+        (None, None) => {}
+    }
+    Some(out)
+}
+
+/// Escribe en el `.novel` del disco SOLO el campo `ai_summaries`: lee el archivo, reemplaza ese
+/// campo en el JSON (el resto de los bytes queda igual, incluidos campos desconocidos) y lo
+/// reescribe de forma atómica (temporal + rename). Nunca escribe el texto en memoria.
+pub fn patch_novel_ai_summaries(path: &Path, summaries: Option<&serde_json::Value>) -> io::Result<()> {
+    let _g = novel_io();
+    let bytes = fs::read(path)?;
+    let header = NOVEL_MAGIC.len() + 2 + 8;
+    if bytes.len() < header || &bytes[..NOVEL_MAGIC.len()] != NOVEL_MAGIC {
+        return Err(invalid("Firma de archivo .novel inválida"));
+    }
+    let ver = u16::from_le_bytes([bytes[10], bytes[11]]);
+    if ver != NOVEL_FORMAT_VERSION {
+        return Err(invalid("Versión de .novel no soportada"));
+    }
+    let payload_len = u64::from_le_bytes(bytes[12..20].try_into().ok().unwrap_or([0; 8])) as usize;
+    if header + payload_len > bytes.len() {
+        return Err(invalid("Bloque de datos .novel truncado"));
+    }
+    let payload = &bytes[header..header + payload_len];
+    let new_payload = splice_ai_summaries(payload, summaries)
+        .ok_or_else(|| invalid("JSON del .novel inválido"))?;
+    // Comprobación: el resultado tiene que seguir siendo un .novel legible.
+    serde_json::from_slice::<NovelProjectData>(&new_payload).map_err(io::Error::other)?;
+    if new_payload == payload {
+        return Ok(());
+    }
+    let mut out = Vec::with_capacity(header + new_payload.len() + bytes.len() - header - payload_len);
+    out.extend_from_slice(&bytes[..12]);
+    out.extend_from_slice(&(new_payload.len() as u64).to_le_bytes());
+    out.extend_from_slice(&new_payload);
+    out.extend_from_slice(&bytes[header + payload_len..]);
+    write_novel_encoded_unlocked(path, &out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -239,4 +442,53 @@ mod tests {
         out.extend_from_slice(&raw);
         assert!(decode_novel_bytes(&out).is_ok());
     }
+
+    fn wrap(payload: &[u8]) -> Vec<u8> {
+        let mut out = Vec::new();
+        out.extend_from_slice(NOVEL_MAGIC);
+        out.extend_from_slice(&NOVEL_FORMAT_VERSION.to_le_bytes());
+        out.extend_from_slice(&(payload.len() as u64).to_le_bytes());
+        out.extend_from_slice(payload);
+        out
+    }
+
+    fn payload_of(bytes: &[u8]) -> &[u8] {
+        let len = u64::from_le_bytes(bytes[12..20].try_into().unwrap()) as usize;
+        &bytes[20..20 + len]
+    }
+
+    #[test]
+    fn patch_changes_only_ai_summaries_and_keeps_disk_text() {
+        let dir = std::env::temp_dir().join(format!("bbl_patch_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("p.novel");
+        let data = sample();
+        let mut base = serde_json::to_value(&data).unwrap();
+        base["campo_futuro"] = json!({"a": [1, 2, "x\"y"]});
+        // Texto "en disco" distinto del que tendría el editor en memoria.
+        base["chapters"][0]["text"] = json!("texto guardado en disco: { \"ai_summaries\": 1 }");
+        let payload = serde_json::to_vec_pretty(&base).unwrap();
+        std::fs::write(&path, wrap(&payload)).unwrap();
+
+        let side = json!({"version": 1, "docs": [{"id": "story:0", "order": 0, "title": "Uno", "summary": "s"}]});
+        patch_novel_ai_summaries(&path, Some(&side)).unwrap();
+        let bytes = std::fs::read(&path).unwrap();
+        let after: serde_json::Value = serde_json::from_slice(payload_of(&bytes)).unwrap();
+        assert_eq!(after["ai_summaries"], side);
+        assert_eq!(after["chapters"], base["chapters"], "el texto del disco no cambia");
+        assert_eq!(after["campo_futuro"], base["campo_futuro"], "los campos desconocidos se conservan");
+        // El resto de los bytes es idéntico: solo se agregó el campo al final.
+        let p_after = payload_of(&bytes);
+        assert!(p_after.starts_with(&payload[..payload.len() - 2]));
+        let back = read_novel_file(&path).unwrap();
+        assert_eq!(back.ai_summaries, Some(side.clone()));
+
+        // Reemplazo de un campo existente.
+        let side2 = json!({"version": 1, "docs": []});
+        patch_novel_ai_summaries(&path, Some(&side2)).unwrap();
+        let back = read_novel_file(&path).unwrap();
+        assert_eq!(back.ai_summaries, Some(side2));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
 }

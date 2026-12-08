@@ -1341,6 +1341,8 @@ impl eframe::App for NovelEditor {
                     self.center_normal_window(ctx);
                     self.last_monitor_size = ctx.input(|i| i.viewport().monitor_size);
                 }
+                #[cfg(all(feature = "ai-assistant", not(target_arch = "wasm32")))]
+                crate::ai::background_tick(ctx, &self.view, &mut self.doc);
                 return;
             }
         }
@@ -1390,6 +1392,8 @@ impl eframe::App for NovelEditor {
                 self.show_start_window(ctx);
                 self.set_window_title(ctx, app_title.to_owned());
                 ui::overlays::update_banner(ctx, &mut self.view, &mut self.pending_update);
+                #[cfg(all(feature = "ai-assistant", not(target_arch = "wasm32")))]
+                crate::ai::background_tick(ctx, &self.view, &mut self.doc);
                 return;
             }
         }
@@ -1623,6 +1627,10 @@ impl NovelEditor {
 
         #[cfg(not(target_arch = "wasm32"))]
         self.note_edits_and_schedule_autosave(ctx);
+
+        // Resúmenes del asistente: en todas las vistas y modos (el panel del asistente no hace falta).
+        #[cfg(all(feature = "ai-assistant", not(target_arch = "wasm32")))]
+        crate::ai::background_tick(ctx, &self.view, &mut self.doc);
     }
 }
 

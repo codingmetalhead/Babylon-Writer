@@ -482,6 +482,14 @@ fn lock(m: &Shared) -> MutexGuard<'_, AiState> {
 
 // ───────────────────────── ganchos públicos ─────────────────────────
 
+/// Resumen en segundo plano: se llama una vez por frame desde `app`, en cualquier vista
+/// (también con el splash, la pantalla de inicio o el modo foco), así arranca apenas se abre un .novel.
+pub fn background_tick(ctx: &Context, view: &ViewSettings, doc: &mut Document) {
+    let shared = state(ctx);
+    let mut guard = lock(&shared);
+    background::tick(ctx, &mut guard, view, doc);
+}
+
 /// Panel lateral del chat (se llama una vez por frame en la vista de trabajo).
 pub fn show_panel(ctx: &Context, view: &mut ViewSettings, doc: &mut Document) {
     panel::show(ctx, view, doc);

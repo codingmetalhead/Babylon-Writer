@@ -53,7 +53,6 @@ pub fn show(ctx: &Context, view: &mut ViewSettings, doc: &mut Document) {
     }
     st.was_open = st.open;
     poll(ctx, st, view, doc);
-    super::background::tick(ctx, st, view, doc);
     if !st.settings.enabled || !st.open {
         return;
     }
