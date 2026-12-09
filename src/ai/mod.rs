@@ -17,6 +17,7 @@ mod quality;
 mod revise;
 mod chunked;
 mod summary_store;
+mod mcp;
 
 use crate::{
     document::{Document, PAGE_BREAK},
@@ -64,6 +65,12 @@ pub struct AiSettings {
     pub summary_model: String,
     /// Límite de RAM del sistema en uso (%); al pasarlo el resumen se corta. 0 = sin límite.
     pub ram_limit_pct: u32,
+    /// Servidor MCP local para conectar un agente externo (solo escritorio).
+    pub mcp_enabled: bool,
+    /// Puerto local del servidor MCP (siempre en 127.0.0.1).
+    pub mcp_port: u16,
+    /// Ancho recordado del panel del asistente.
+    pub panel_width: f32,
 }
 
 impl Default for AiSettings {
@@ -77,6 +84,9 @@ impl Default for AiSettings {
             bg_summary: true,
             summary_model: String::new(),
             ram_limit_pct: background::DEFAULT_RAM_LIMIT_PCT,
+            mcp_enabled: false,
+            mcp_port: 8765,
+            panel_width: 340.0,
         }
     }
 }
@@ -383,6 +393,8 @@ struct AiState {
     summary_regen_confirm: bool,
     /// Estado del resumen en segundo plano (lado de la interfaz).
     bg: background::Ui,
+    /// Rectángulo del panel del asistente en el último frame (para el tirador de ancho).
+    panel_rect: Option<egui::Rect>,
 }
 
 impl AiState {
@@ -434,6 +446,7 @@ impl AiState {
             summary_tab_deep: false,
             summary_regen_confirm: false,
             bg: background::Ui::default(),
+            panel_rect: None,
         }
     }
 }
@@ -492,6 +505,15 @@ fn lock(m: &Shared) -> MutexGuard<'_, AiState> {
 /// (también con el splash, la pantalla de inicio o el modo foco), así arranca apenas se abre un .novel.
 pub fn background_tick(ctx: &Context, view: &ViewSettings, doc: &mut Document) {
     let shared = state(ctx);
+    // Servidor MCP: ajustar el estado y responder a los agentes externos con el
+    // proyecto vivo. Va antes de bloquear el estado del asistente.
+    let (mcp_enabled, mcp_port) = {
+        let guard = lock(&shared);
+        (guard.settings.mcp_enabled, guard.settings.mcp_port)
+    };
+    mcp::ensure(mcp_enabled, mcp_port);
+    mcp::pump(ctx, view, doc);
+
     let mut guard = lock(&shared);
     background::tick(ctx, &mut guard, view, doc);
 }
@@ -499,6 +521,59 @@ pub fn background_tick(ctx: &Context, view: &ViewSettings, doc: &mut Document) {
 /// Panel lateral del chat (se llama una vez por frame en la vista de trabajo).
 pub fn show_panel(ctx: &Context, view: &mut ViewSettings, doc: &mut Document) {
     panel::show(ctx, view, doc);
+}
+
+/// Tirador de ancho del panel del asistente.
+///
+/// El panel se dibuja antes que el editor, así que su borde izquierdo queda
+/// tapado por los widgets del editor y el tirador interno de egui no recibe el
+/// arrastre (parpadea y no deja redimensionar). Este tirador se dibuja al final
+/// del frame, encima de todo, y ajusta el ancho guardado en la configuración.
+pub fn panel_resize_overlay(ctx: &Context, view: &ViewSettings) {
+    let shared = state(ctx);
+    let mut st = lock(&shared);
+    if !st.settings.enabled
+        || !st.open
+        || view.focus_mode
+        || view.view_mode != crate::settings::ViewMode::Workspace
+    {
+        st.panel_rect = None;
+        return;
+    }
+    let Some(rect) = st.panel_rect else {
+        return;
+    };
+    let screen = ctx.screen_rect();
+    let grip = egui::Rect::from_min_max(
+        egui::pos2(rect.left() - 3.0, screen.top()),
+        egui::pos2(rect.left() + 3.0, screen.bottom()),
+    );
+    let mut new_width = None;
+    let mut finished = false;
+    egui::Area::new(egui::Id::new("ai_panel_resize_grip"))
+        .order(egui::Order::Foreground)
+        .fixed_pos(grip.min)
+        .show(ctx, |ui| {
+            let resp = ui.allocate_rect(
+                egui::Rect::from_min_size(grip.min, grip.size()),
+                egui::Sense::drag(),
+            );
+            if resp.hovered() || resp.dragged() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+            }
+            if resp.dragged() {
+                if let Some(pointer) = resp.interact_pointer_pos() {
+                    new_width = Some((rect.right() - pointer.x).clamp(260.0, 560.0));
+                }
+            }
+            finished = resp.drag_stopped();
+        });
+    if let Some(width) = new_width {
+        st.settings.panel_width = width;
+    }
+    if finished {
+        st.settings.save();
+    }
 }
 
 /// Botón de la barra lateral izquierda.

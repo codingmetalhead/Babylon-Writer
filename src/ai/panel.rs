@@ -83,10 +83,10 @@ pub fn show(ctx: &Context, view: &mut ViewSettings, doc: &mut Document) {
         .unwrap_or(0);
     let mut act = Act::default();
 
-    egui::SidePanel::right("ai_assistant_panel")
-        .resizable(true)
-        .default_width(340.0)
-        .width_range(260.0..=560.0)
+    let panel_width = st.settings.panel_width.clamp(260.0, 560.0);
+    let panel = egui::SidePanel::right("ai_assistant_panel")
+        .resizable(false)
+        .exact_width(panel_width)
         .frame(
             Frame::new()
                 .fill(color(theme.panel))
@@ -179,6 +179,7 @@ pub fn show(ctx: &Context, view: &mut ViewSettings, doc: &mut Document) {
                 }
             });
             bg_section(ui, st, &mut act, muted);
+            mcp_section(ui, st, &mut act, muted, red);
             ui.add_space(4.0);
 
             egui::TopBottomPanel::bottom("ai_bottom")
@@ -610,6 +611,7 @@ pub fn show(ctx: &Context, view: &mut ViewSettings, doc: &mut Document) {
                         });
                 });
         });
+    st.panel_rect = Some(panel.response.rect);
 
     let summary_doc = view.active_section.zip(view.active_index);
     if act.summary_toggle {
@@ -1010,5 +1012,91 @@ fn bg_section(ui: &mut egui::Ui, st: &mut AiState, act: &mut Act, muted: Color32
                     act.save = true;
                 }
             });
+        });
+}
+
+/// Opción para conectar un agente externo por MCP local (solo escritorio).
+fn mcp_section(ui: &mut egui::Ui, st: &mut AiState, act: &mut Act, muted: Color32, red: Color32) {
+    egui::CollapsingHeader::new(RichText::new("Agente externo (MCP)").color(muted))
+        .id_salt("ai_mcp_section")
+        .show(ui, |ui| {
+            let mut enabled = st.settings.mcp_enabled;
+            if ui.checkbox(&mut enabled, "Servidor MCP local").changed() {
+                st.settings.mcp_enabled = enabled;
+                act.save = true;
+                super::mcp::retry();
+            }
+            if !enabled {
+                ui.label(
+                    RichText::new(
+                        "Conectá un agente externo (Cursor, Cline, Claude Code…) para que lea este proyecto.",
+                    )
+                    .small()
+                    .color(muted),
+                );
+                return;
+            }
+
+            ui.horizontal(|ui| {
+                ui.label("Puerto");
+                let before = st.settings.mcp_port;
+                ui.add(
+                    egui::DragValue::new(&mut st.settings.mcp_port)
+                        .range(1024..=65535)
+                        .speed(1.0),
+                );
+                if st.settings.mcp_port != before {
+                    act.save = true;
+                    super::mcp::retry();
+                }
+            });
+
+            let url = format!("http://127.0.0.1:{}/mcp", st.settings.mcp_port);
+            match super::mcp::status() {
+                super::mcp::Status::Running { .. } => {
+                    ui.label(
+                        RichText::new(format!(
+                            "{} Escuchando en {url}",
+                            egui_remixicon::icons::CHECKBOX_CIRCLE_LINE
+                        ))
+                        .small()
+                        .color(Color32::from_rgb(110, 190, 110)),
+                    );
+                }
+                super::mcp::Status::Stopped => {
+                    ui.label(RichText::new("Detenido").small().color(muted));
+                }
+                super::mcp::Status::Error(e) => {
+                    ui.label(RichText::new(e).small().color(red));
+                    if ui.small_button("Reintentar").clicked() {
+                        super::mcp::retry();
+                    }
+                }
+            }
+
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("URL").small().color(muted));
+                ui.monospace(&url);
+                if ui.small_button("Copiar").clicked() {
+                    ui.ctx().copy_text(url.clone());
+                }
+            });
+            ui.label(
+                RichText::new(
+                    "Solo lectura: el agente puede consultar el proyecto, no modificarlo.",
+                )
+                .small()
+                .color(muted),
+            );
+            if ui.small_button("Copiar configuración JSON").clicked() {
+                let config =
+                    format!("{{\"mcpServers\":{{\"babylon\":{{\"url\":\"{url}\"}}}}}}");
+                ui.ctx().copy_text(config);
+            }
+            ui.label(
+                RichText::new(format!("Claude Desktop (stdio): npx -y mcp-remote {url}"))
+                    .small()
+                    .color(muted),
+            );
         });
 }

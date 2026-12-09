@@ -1482,6 +1482,9 @@ impl eframe::App for NovelEditor {
             ui::overlays::exit_focus(ctx, &mut self.view);
         }
 
+        #[cfg(all(feature = "ai-assistant", not(target_arch = "wasm32")))]
+        crate::ai::panel_resize_overlay(ctx, &self.view);
+
         ui::preferences::show(ctx, &mut self.view);
         ui::overlays::update_banner(ctx, &mut self.view, &mut self.pending_update);
 
