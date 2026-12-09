@@ -21,6 +21,8 @@ Babylon está pensado para escribir novelas ligeras y proyectos extensos. Manten
 * **Zoom anclado al cursor o a la selección:** al hacer zoom, la vista se mantiene en el cursor de texto o en la selección, en lugar de saltar al principio de la página. Cada panel conserva su propio zoom.
 * **Paneles divididos:** trabajá con uno, dos (lado a lado o apilados), tres o cuatro paneles. Arrastrá pestañas entre paneles.
 * **Modo foco:** ocultá distracciones con `F11`.
+* **Navegación por páginas:** `Ctrl + ↑/↓` salta entre páginas y mantiene la cámara fija en la hoja en la que estás.
+* **Limpieza de líneas vacías:** las líneas vacías entre párrafos se colapsan al abrir un documento, para que el texto quede compacto. Está activado por defecto y se puede desactivar en **Preferencias**. Si pulsás Enter para abrir un párrafo nuevo, se respeta mientras escribís y solo se cierra cuando salís de él y queda vacío.
 
 ### Organización del proyecto
 
@@ -40,6 +42,7 @@ Babylon está pensado para escribir novelas ligeras y proyectos extensos. Manten
 * **Vos tenés el control:** el documento solo cambia cuando hacés clic en **Aplicar**. **Descartar** rechaza la propuesta.
 * **Resúmenes automáticos:** al abrir un proyecto, Babylon resume todos los documentos en orden, del primero al último. Los resúmenes se guardan en una sección oculta dentro del archivo `.novel` que solo lee el asistente, así no se regeneran cada vez que abrís el proyecto.
 * **Privado y local:** todo funciona en tu computadora a través de [Ollama](https://ollama.com). El asistente se puede desactivar en **Preferencias**, y el resto de Babylon funciona sin él.
+* **Agentes externos (MCP):** Babylon puede exponer un servidor MCP local (desactivado por defecto y protegido con un token) para que herramientas como Cursor, Cline o Claude Code lean el proyecto abierto. Con la escritura habilitada, el agente solo puede *proponer* cambios: aparecen en una ventana flotante de cambios y se aplican únicamente cuando hacés clic en **Aplicar**. Nunca accede a archivos de tu PC.
 
 ### Cartografía
 

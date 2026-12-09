@@ -21,6 +21,8 @@ O Babylon foi feito para escrever light novels e projetos longos. Mantenha sua h
 * **Zoom ancorado no cursor ou na seleção:** ao dar zoom, a visualização se mantém no cursor de texto ou na seleção, em vez de pular para o início da página. Cada painel mantém seu próprio zoom.
 * **Painéis divididos:** trabalhe com um, dois (lado a lado ou empilhados), três ou quatro painéis. Arraste abas entre os painéis.
 * **Modo foco:** oculte distrações com `F11`.
+* **Navegação por páginas:** `Ctrl + ↑/↓` salta entre páginas e mantém a câmera fixa na folha em que você está.
+* **Limpeza de linhas vazias:** as linhas vazias entre parágrafos são recolhidas ao abrir um documento, para o texto ficar compacto. Fica ativado por padrão e pode ser desativado em **Preferências**. Se você pressionar Enter para abrir um parágrafo novo, ele é respeitado enquanto você escreve e só se fecha quando você sai e ele continua vazio.
 
 ### Organização do projeto
 
@@ -40,6 +42,7 @@ O Babylon foi feito para escrever light novels e projetos longos. Mantenha sua h
 * **Você tem o controle:** o documento só muda quando você clica em **Aplicar**. **Descartar** rejeita a proposta.
 * **Resumos automáticos:** ao abrir um projeto, o Babylon resume todos os documentos em ordem, do primeiro ao último. Os resumos ficam em uma seção oculta dentro do arquivo `.novel` que só o assistente lê, então não precisam ser gerados de novo toda vez que você abre o projeto.
 * **Privado e local:** tudo roda no seu computador por meio do [Ollama](https://ollama.com). O assistente pode ser desativado em **Preferências**, e o resto do Babylon funciona sem ele.
+* **Agentes externos (MCP):** o Babylon pode expor um servidor MCP local (desativado por padrão e protegido por um token) para que ferramentas como Cursor, Cline ou Claude Code leiam o projeto aberto. Com a escrita habilitada, o agente só pode *propor* mudanças: elas aparecem em uma janela flutuante de mudanças e só são aplicadas quando você clica em **Aplicar**. Ele nunca acessa arquivos do seu PC.
 
 ### Cartografia
 

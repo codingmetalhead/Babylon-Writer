@@ -21,6 +21,8 @@ Babylon is made for writing light novels and long-form projects. Keep your story
 * **Zoom anchored to the cursor or selection:** zooming keeps the view on your text cursor or selection instead of jumping to the top of the page. Each pane keeps its own zoom.
 * **Split panes:** work with one, two (side by side or stacked), three or four panes. Drag tabs between panes.
 * **Focus mode:** hide distractions with `F11`.
+* **Page navigation:** `Ctrl + ↑/↓` jumps between pages and keeps the camera fixed on the sheet you are on.
+* **Blank-line cleanup:** blank lines between paragraphs are collapsed when you open a document, keeping the text tight. It is on by default and can be turned off in **Preferences**. If you press Enter to open a new paragraph, it stays while you type and only collapses once you leave it empty.
 
 ### Project organization
 
@@ -40,6 +42,7 @@ Babylon is made for writing light novels and long-form projects. Keep your story
 * **You stay in control:** the document only changes when you click **Apply**. **Discard** rejects the proposal.
 * **Automatic summaries:** when you open a project, Babylon summarizes every document in order, from the first to the last. The summaries are stored in a hidden section inside the `.novel` file that only the assistant reads, so they aren't regenerated each time you open the project.
 * **Private and local:** everything runs on your computer through [Ollama](https://ollama.com). The assistant can be switched off in **Preferences**, and the rest of Babylon works without it.
+* **External agents (MCP):** Babylon can expose a local MCP server (off by default and protected by a token) so tools like Cursor, Cline or Claude Code can read the project you have open. With write access enabled, the agent can only *propose* changes: they appear in a floating Changes window and are applied only when you click **Apply**. It never touches files on your PC.
 
 ### Cartography
 
