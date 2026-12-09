@@ -13,9 +13,7 @@ use std::sync::Arc;
 
 use super::layout::{self, PAGE_GAP};
 use crate::{
-    document::{
-        heading_level, heading_scale, split_marker, Document, PAGE_BREAK,
-    },
+    document::{heading_level, heading_scale, split_marker, Document, PAGE_BREAK},
     i18n::Language,
     settings::{PageFormat, ViewMode, ViewSettings},
     theme::color,
@@ -23,18 +21,13 @@ use crate::{
 use eframe::egui::{
     self,
     epaint::text::{LayoutJob, LayoutSection, TextFormat},
-    text::CCursor,
     Color32, FontFamily, FontId, Frame, Galley, Margin, RichText, Sense, Stroke, StrokeKind, Vec2,
 };
 
-/// Líneas y caracteres bastan para llenar una miniatura; no hace falta
-/// maquetar la página entera.
-const PREVIEW_LINES: usize = 28;
-const PREVIEW_CHARS: usize = 420;
 const GALLEY_CACHE_MAX: usize = 96;
 
 struct CachedPage {
-    preview: String,
+    text: String,
     content_hash: u64,
     heading_sig: u32,
 }
@@ -45,7 +38,7 @@ struct GridCache {
     font: Option<FontId>,
     bold: Option<FontId>,
     pages: Vec<CachedPage>,
-    /// (page, content_hash, width_bits, font_bits, ink, heading_sig)
+    /// (page, content_hash, width_bits, height_bits, ink, heading_sig)
     galleys: HashMap<(usize, u64, u32, u32, u32, u32), Arc<Galley>>,
 }
 
@@ -210,15 +203,10 @@ fn ensure_pages(
     let raw = split_pages(&galley, &doc.text, count, stride);
     let pages: Vec<CachedPage> = raw
         .into_iter()
-        .map(|text| {
-            let preview = page_preview(&text);
-            let content_hash = hash_text(&text);
-            let heading_sig = preview_heading_sig(&preview);
-            CachedPage {
-                preview,
-                content_hash,
-                heading_sig,
-            }
+        .map(|text| CachedPage {
+            content_hash: hash_text(&text),
+            heading_sig: preview_heading_sig(&text),
+            text,
         })
         .collect();
     let n = pages.len().max(1);
@@ -234,71 +222,57 @@ fn ensure_pages(
     n
 }
 
-fn page_preview(text: &str) -> String {
-    let mut out = String::new();
-    let mut lines = 0usize;
-    for line in text.lines() {
-        if line.trim() == PAGE_BREAK {
-            continue;
-        }
-        if lines >= PREVIEW_LINES {
-            break;
-        }
-        if !out.is_empty() {
-            out.push('\n');
-        }
-        out.push_str(line);
-        lines += 1;
-        if out.chars().count() >= PREVIEW_CHARS {
-            break;
-        }
-    }
-    if out.chars().count() > PREVIEW_CHARS {
-        out = out.chars().take(PREVIEW_CHARS).collect();
-    }
-    out
-}
-
-/// Divide el texto por páginas usando la posición real de cada carácter en el
-/// galley. Así se respetan los saltos automáticos y los `===` del documento.
-/// La búsqueda por frontera de página es logarítmica; solo corre al invalidar.
+/// Divide el texto por páginas usando las filas reales del maquetado: cada
+/// fila ya está colocada en su página (`page * stride + usado`), así que los
+/// saltos automáticos, los `===`, las imágenes y el espacio entre páginas se
+/// respetan sin buscar posiciones intermedias. Solo corre al invalidar.
 fn split_pages(galley: &Galley, text: &str, count: usize, stride: f32) -> Vec<String> {
-    let mut pages = vec![String::new(); count.max(1)];
-    if stride <= 1.0 || pages.len() == 1 {
-        pages[0].push_str(text);
+    let total = text.chars().count();
+    let n = count.max(1);
+    let mut pages = vec![String::new(); n];
+    if total == 0 {
         return pages;
     }
-    let char_count = text.chars().count();
-    if char_count == 0 {
-        return pages;
-    }
-    let mut starts = vec![0usize; pages.len()];
-    for p in 1..pages.len() {
-        let y_cut = p as f32 * stride;
-        let mut lo = starts[p - 1];
-        let mut hi = char_count;
-        while lo < hi {
-            let mid = (lo + hi) / 2;
-            let y = galley
-                .pos_from_ccursor(CCursor::new(mid))
-                .center()
-                .y;
-            if y < y_cut {
-                lo = mid + 1;
-            } else {
-                hi = mid;
-            }
+    let mut starts: Vec<Option<usize>> = vec![None; n];
+    let mut pos = 0usize;
+    for row in &galley.rows {
+        let page = if stride > 1.0 {
+            (row.rect.min.y / stride).floor().max(0.0) as usize
+        } else {
+            0
+        };
+        if page < n && starts[page].is_none() {
+            starts[page] = Some(pos);
         }
-        starts[p] = lo;
+        pos += row.char_count_including_newline();
     }
+    let starts = page_starts(&starts, total.min(pos));
     let mut byte_at: Vec<usize> = text.char_indices().map(|(i, _)| i).collect();
     byte_at.push(text.len());
-    for p in 0..pages.len() {
+    for p in 0..n {
         let a = starts[p];
-        let b = starts.get(p + 1).copied().unwrap_or(char_count);
+        let b = starts.get(p + 1).copied().unwrap_or(total).max(a);
         pages[p] = text[byte_at[a]..byte_at[b]].to_owned();
     }
     pages
+}
+
+/// Completa las páginas sin filas (por ejemplo entre dos `===`) con el inicio
+/// de la próxima página con texto, para que queden vacías y no roben contenido.
+fn page_starts(observed: &[Option<usize>], total: usize) -> Vec<usize> {
+    let mut starts = observed.to_vec();
+    let mut next = total;
+    for slot in starts.iter_mut().rev() {
+        match *slot {
+            Some(s) => {
+                let s = s.min(next);
+                *slot = Some(s);
+                next = s;
+            }
+            None => *slot = Some(next),
+        }
+    }
+    starts.into_iter().map(|s| s.unwrap_or(total)).collect()
 }
 
 fn hash_text(s: &str) -> u64 {
@@ -317,6 +291,53 @@ fn preview_heading_sig(text: &str) -> u32 {
         }
     }
     sig
+}
+
+/// Maqueta el texto completo de la página y reduce el tamaño de letra hasta
+/// que entra entero en la miniatura. Así la tarjeta muestra todas las líneas
+/// de la página, no solo las primeras.
+fn fit_preview_galley(
+    ui: &egui::Ui,
+    text: &str,
+    max_font: f32,
+    ink: Color32,
+    width: f32,
+    height: f32,
+    heading_family: FontFamily,
+) -> Arc<Galley> {
+    let target = height.max(1.0);
+    let layout = |size: f32| {
+        ui.fonts(|f| {
+            f.layout_job(preview_job(
+                text,
+                size,
+                ink,
+                width,
+                heading_family.clone(),
+            ))
+        })
+    };
+    let top = layout(max_font);
+    if top.rect.height() <= target {
+        return top;
+    }
+    let mut lo = 1.5_f32;
+    let mut best = layout(lo);
+    if best.rect.height() > target {
+        return best;
+    }
+    let mut hi = max_font;
+    for _ in 0..8 {
+        let mid = (lo + hi) * 0.5;
+        let galley = layout(mid);
+        if galley.rect.height() <= target {
+            lo = mid;
+            best = galley;
+        } else {
+            hi = mid;
+        }
+    }
+    best
 }
 
 fn preview_job(text: &str, font_sz: f32, ink: Color32, width: f32, heading_family: FontFamily) -> LayoutJob {
@@ -347,6 +368,10 @@ fn preview_job(text: &str, font_sz: f32, ink: Color32, width: f32, heading_famil
         byte += line.len();
         let end = start + line.len();
         let body_line = line.trim_end_matches('\n');
+        if body_line.trim() == PAGE_BREAK {
+            push(&mut job, start..end, hide.clone());
+            continue;
+        }
         let rest = split_marker(body_line).1;
         let rs = start + (body_line.len() - rest.len());
         let re = start + body_line.len();
@@ -432,23 +457,31 @@ fn page_card(
 
     let pad = (w * 0.075).clamp(5.0, 10.0);
     let inner = card.shrink(pad);
-    let font_sz = (w * 0.055).clamp(5.5, 8.0);
+    let base_sz = (w * 0.055).clamp(5.5, 8.0);
     let width = inner.width().max(1.0);
+    let height = inner.height().max(1.0);
     let preview_ink = ink.gamma_multiply(0.85);
 
-    let (content_hash, preview_empty, heading_sig) = CACHE.with(|c| {
+    let (content_hash, is_empty, heading_sig) = CACHE.with(|c| {
         let c = c.borrow();
         c.pages
             .get(index)
-            .map(|p| (p.content_hash, p.preview.trim().is_empty(), p.heading_sig))
+            .map(|p| (p.content_hash, p.text.trim().is_empty(), p.heading_sig))
             .unwrap_or((0, true, 0))
     });
 
-    if !preview_empty {
+    if !is_empty {
         let width_bits = width.to_bits();
-        let font_bits = font_sz.to_bits();
+        let height_bits = height.to_bits();
         let ink_key = u32::from_le_bytes(preview_ink.to_array());
-        let key = (index, content_hash, width_bits, font_bits, ink_key, heading_sig);
+        let key = (
+            index,
+            content_hash,
+            width_bits,
+            height_bits,
+            ink_key,
+            heading_sig,
+        );
         let cached = CACHE.with(|c| c.borrow().galleys.get(&key).cloned());
         let galley = if let Some(g) = cached {
             g
@@ -457,11 +490,18 @@ fn page_card(
                 c.borrow()
                     .pages
                     .get(index)
-                    .map(|p| p.preview.clone())
+                    .map(|p| p.text.clone())
                     .unwrap_or_default()
             });
-            let job = preview_job(&text, font_sz, preview_ink, width, heading_family);
-            let g = ui.fonts(|f| f.layout_job(job));
+            let g = fit_preview_galley(
+                ui,
+                &text,
+                base_sz,
+                preview_ink,
+                width,
+                height,
+                heading_family,
+            );
             CACHE.with(|c| {
                 let mut c = c.borrow_mut();
                 if c.galleys.len() >= GALLEY_CACHE_MAX {
@@ -473,14 +513,6 @@ fn page_card(
         };
         let clipped = painter.with_clip_rect(inner);
         clipped.galley(inner.min, galley, ink);
-    } else {
-        painter.text(
-            card.center(),
-            egui::Align2::CENTER_CENTER,
-            "—",
-            FontId::proportional(12.0),
-            color(theme.muted),
-        );
     }
 
     let word = match view.language {
@@ -504,5 +536,21 @@ fn page_card(
     }
     if resp.clicked() {
         view.view_mode = ViewMode::Workspace;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn blank_pages_do_not_steal_text() {
+        // Página 1 en blanco entre la 0 y la 2; la 3 también queda en blanco.
+        let starts = page_starts(&[Some(0), None, Some(500), None], 1000);
+        assert_eq!(starts, vec![0, 500, 500, 1000]);
+        let ranges: Vec<(usize, usize)> = (0..starts.len())
+            .map(|p| (starts[p], starts.get(p + 1).copied().unwrap_or(1000)))
+            .collect();
+        assert_eq!(ranges, vec![(0, 500), (500, 500), (500, 1000), (1000, 1000)]);
     }
 }

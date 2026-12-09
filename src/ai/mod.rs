@@ -501,6 +501,53 @@ fn lock(m: &Shared) -> MutexGuard<'_, AiState> {
 
 // ───────────────────────── ganchos públicos ─────────────────────────
 
+/// Descarta el estado que pertenece al proyecto anterior al abrir otro archivo:
+/// chat, propuestas, deshacer y resumen. Si no, el panel sigue mostrando el
+/// resumen del proyecto viejo (y el asistente responde con contexto viejo).
+pub(crate) fn reset_project_state(st: &mut AiState) {
+    if let Some(s) = st.stream.take() {
+        s.cancel.store(true, Ordering::Relaxed);
+    }
+    st.chunk_job = None;
+    st.finalizing = false;
+    st.input.clear();
+    st.messages.clear();
+    st.changes.clear();
+    st.last_target = None;
+    st.undo_stack.clear();
+    st.redo_stack.clear();
+    st.applied_note_ids.clear();
+    st.steps.clear();
+    st.thinking.clear();
+    st.error = None;
+    st.notice = None;
+    st.pending_edit = None;
+    st.revise = None;
+    st.multi = None;
+    st.scope_memory = None;
+    st.revise_inputs.clear();
+    st.revise_hist.clear();
+    st.card_meta.clear();
+    st.ground_words.clear();
+    st.cut_confirm = None;
+    st.diff_open = None;
+    st.diff_center = false;
+    st.diff_cache = None;
+    st.summary = None;
+    st.summary_pending = None;
+    st.summary_failed = false;
+    st.summary_names.clear();
+    st.cold_next = false;
+    st.predict_next = None;
+    st.summary_open = false;
+    st.summary_edit.clear();
+    st.summary_edit_deep.clear();
+    st.summary_edit_doc = None;
+    st.summary_edit_src = (String::new(), String::new());
+    st.summary_tab_deep = false;
+    st.summary_regen_confirm = false;
+}
+
 /// Resumen en segundo plano: se llama una vez por frame desde `app`, en cualquier vista
 /// (también con el splash, la pantalla de inicio o el modo foco), así arranca apenas se abre un .novel.
 pub fn background_tick(ctx: &Context, view: &ViewSettings, doc: &mut Document) {
@@ -1884,26 +1931,26 @@ pub(crate) fn prepare_summary_if_needed(
         return false;
     }
     if st.summary.as_ref().map_or(true, |c| c.path != path) {
-        if let Some(s) = summary_store::load(&path) {
-            st.summary = Some(SummaryCache {
-                path: path.clone(),
-                chunks: s
-                    .chunks
-                    .iter()
-                    .map(|c| CachedExtract {
-                        offset: c.offset,
-                        hash: c.hash,
-                        extract: c.summary.clone(),
-                        section: c.section.clone(),
-                    })
-                    .collect(),
-                chapter_summary: s.merged,
-                novel_hash: None,
-                novel_summary: None,
-                edited: s.edited_by_user,
-                deep: s.deep,
-                edited_deep: s.edited_deep,
-            });
+        st.summary = summary_store::load(&path).map(|s| SummaryCache {
+            path: path.clone(),
+            chunks: s
+                .chunks
+                .iter()
+                .map(|c| CachedExtract {
+                    offset: c.offset,
+                    hash: c.hash,
+                    extract: c.summary.clone(),
+                    section: c.section.clone(),
+                })
+                .collect(),
+            chapter_summary: s.merged,
+            novel_hash: None,
+            novel_summary: None,
+            edited: s.edited_by_user,
+            deep: s.deep,
+            edited_deep: s.edited_deep,
+        });
+        if st.summary.is_some() {
             step(st, "Resumen cargado del disco.");
         }
     }

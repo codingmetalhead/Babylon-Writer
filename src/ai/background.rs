@@ -1146,12 +1146,24 @@ fn spawn(ctx: &Context, st: &AiState, jobs: Vec<Job>) -> Worker {
 fn reload_cache(st: &mut AiState, path: &PathBuf) {
     match summary_store::load(path) {
         Some(s) => st.summary = Some(super::cache_from_stored(path, s)),
-        None => {
-            if st.summary.as_ref().is_some_and(|c| &c.path == path) {
-                st.summary = None;
-            }
-        }
+        // Si el proyecto nuevo no trae resumen, el anterior ya no sirve:
+        // limpiarlo aunque la ruta guardada en la caché sea otra.
+        None => st.summary = None,
     }
+}
+
+/// Deja el resumen en segundo plano listo para el próximo proyecto.
+fn reset_bg(st: &mut AiState) {
+    st.bg.path = None;
+    st.bg.stopped = false;
+    st.bg.seen_hash = 0;
+    st.bg.posted_hash = 0;
+    st.bg.last_change = None;
+    st.bg.last_check = None;
+    st.bg.last_version = 0;
+    st.bg.applied_pref.clear();
+    st.bg.sidecar_gen = 0;
+    st.bg.active_id.clear();
 }
 
 /// Documento del proyecto con su texto (la ficha abierta usa el texto vivo del editor).
@@ -1285,10 +1297,17 @@ pub(super) fn tick(ctx: &Context, st: &mut AiState, view: &ViewSettings, doc: &m
     let path = match (st.settings.enabled, doc.path.clone()) {
         (true, Some(p)) => p,
         _ => {
+            // Proyecto nuevo o cerrado: si venía de otro archivo, descartar su
+            // chat y su resumen para no mostrarlos en el proyecto actual.
+            let had_project = st.bg.path.is_some();
             set_project_file(None);
             if st.bg.worker.is_some() {
                 stop_worker(&mut st.bg, true);
                 set_progress_state(WState::Idle);
+            }
+            if had_project {
+                super::reset_project_state(st);
+                reset_bg(st);
             }
             st.bg.path = None;
             st.bg.active_id.clear();
@@ -1302,7 +1321,8 @@ pub(super) fn tick(ctx: &Context, st: &mut AiState, view: &ViewSettings, doc: &m
     let path_changed = st.bg.path.as_ref() != Some(&path);
     let file_changed = path_changed || st.bg.sidecar_gen != gen;
     if path_changed {
-        st.bg.stopped = false;
+        super::reset_project_state(st);
+        reset_bg(st);
     }
     if st.bg.worker.is_some() {
         if !want {
