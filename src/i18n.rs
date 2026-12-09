@@ -305,6 +305,8 @@ impl Language {
                 pref_check_updates: "Avisarme si hay una nueva versión",
                 pref_performance: "Rendimiento",
                 pref_show_fps: "Mostrar FPS",
+                pref_collapse_blank:
+                    "Eliminar líneas vacías entre párrafos al abrir y al escribir",
                 pref_frame_pace: "Sincronización",
                 pref_vsync: "Vsync (recomendado)",
                 pref_cap60: "Tope 60 FPS",
@@ -537,6 +539,8 @@ impl Language {
                 pref_check_updates: "Notify me when a new version is available",
                 pref_performance: "Performance",
                 pref_show_fps: "Show FPS",
+                pref_collapse_blank:
+                    "Remove blank lines between paragraphs when opening and typing",
                 pref_frame_pace: "Frame pacing",
                 pref_vsync: "Vsync (recommended)",
                 pref_cap60: "Cap 60 FPS",
@@ -769,6 +773,8 @@ impl Language {
                 pref_check_updates: "Avisar-me sobre novas versões",
                 pref_performance: "Desempenho",
                 pref_show_fps: "Mostrar FPS",
+                pref_collapse_blank:
+                    "Remover linhas vazias entre parágrafos ao abrir e ao digitar",
                 pref_frame_pace: "Sincronização",
                 pref_vsync: "Vsync (recomendado)",
                 pref_cap60: "Limite 60 FPS",
@@ -1005,6 +1011,7 @@ pub struct Translations {
     pub pref_check_updates: &'static str,
     pub pref_performance: &'static str,
     pub pref_show_fps: &'static str,
+    pub pref_collapse_blank: &'static str,
     pub pref_frame_pace: &'static str,
     pub pref_vsync: &'static str,
     pub pref_cap60: &'static str,

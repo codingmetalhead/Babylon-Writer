@@ -224,6 +224,9 @@ pub struct Preferences {
     pub show_fps: bool,
     #[serde(default)]
     pub frame_pace: FramePace,
+    /// Colapsa las líneas vacías entre párrafos (activado por defecto).
+    #[serde(default = "default_true")]
+    pub collapse_blank_lines: bool,
 }
 
 impl Default for Preferences {
@@ -235,6 +238,7 @@ impl Default for Preferences {
             ignored_update: None,
             show_fps: false,
             frame_pace: FramePace::Vsync,
+            collapse_blank_lines: true,
         }
     }
 }

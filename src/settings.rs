@@ -1160,6 +1160,8 @@ pub struct ViewSettings {
     pub show_fps: bool,
     /// Ritmo de fotogramas. Se persiste en las preferencias.
     pub frame_pace: FramePace,
+    /// Colapsar las líneas vacías entre párrafos al abrir y al escribir.
+    pub collapse_blank_lines: bool,
     /// Mapa de cartografía del proyecto.
     pub cartography: crate::cartography::CartographyState,
     /// Mapa abierto como vista previa en el espacio de trabajo (no cambia de pestaña).
@@ -1234,6 +1236,7 @@ impl ViewSettings {
             workbench_grab: vec2(70.0, 11.0),
             show_fps: prefs.show_fps,
             frame_pace: prefs.frame_pace,
+            collapse_blank_lines: prefs.collapse_blank_lines,
             cartography: Default::default(),
             preview_map: None,
         };
@@ -1805,6 +1808,7 @@ impl ViewSettings {
             ignored_update: self.ignored_update.clone(),
             show_fps: self.show_fps,
             frame_pace: self.frame_pace,
+            collapse_blank_lines: self.collapse_blank_lines,
         }
         .save()
     }

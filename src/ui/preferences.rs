@@ -18,6 +18,7 @@ pub fn show(ctx: &Context, view: &mut ViewSettings) {
     let before_lang = view.language;
     let before_fps = view.show_fps;
     let before_pace = view.frame_pace;
+    let before_collapse = view.collapse_blank_lines;
     let lang = view.language;
     let tr = lang.tr();
 
@@ -74,6 +75,7 @@ pub fn show(ctx: &Context, view: &mut ViewSettings) {
             ui.separator();
             ui.label(tr.pref_performance);
             ui.checkbox(&mut view.show_fps, tr.pref_show_fps);
+            ui.checkbox(&mut view.collapse_blank_lines, tr.pref_collapse_blank);
             let pace_label = match view.frame_pace {
                 FramePace::Vsync => tr.pref_vsync,
                 FramePace::Cap60 => tr.pref_cap60,
@@ -120,6 +122,7 @@ pub fn show(ctx: &Context, view: &mut ViewSettings) {
         || view.language != before_lang
         || view.show_fps != before_fps
         || view.frame_pace != before_pace
+        || view.collapse_blank_lines != before_collapse
     {
         view.theme_dirty = true;
     }
