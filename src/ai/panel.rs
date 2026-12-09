@@ -123,6 +123,15 @@ pub fn show(ctx: &Context, view: &mut ViewSettings, doc: &mut Document) {
                 return;
             }
 
+            // La configuración puede crecer (MCP desplegado). La limitamos y le
+            // damos scroll propio para que nunca empuje a cero el chat ni los
+            // controles de abajo.
+            let cfg_max = (ui.available_height() * 0.55).max(120.0);
+            ScrollArea::vertical()
+                .id_salt("ai_config")
+                .max_height(cfg_max)
+                .auto_shrink([false, true])
+                .show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.label("Modelo");
                 let before = st.settings.model.clone();
@@ -181,6 +190,7 @@ pub fn show(ctx: &Context, view: &mut ViewSettings, doc: &mut Document) {
             bg_section(ui, st, &mut act, muted);
             mcp_section(ui, st, &mut act, muted, red);
             ui.add_space(4.0);
+                });
 
             egui::TopBottomPanel::bottom("ai_bottom")
                 .resizable(false)
@@ -1036,6 +1046,23 @@ fn mcp_section(ui: &mut egui::Ui, st: &mut AiState, act: &mut Act, muted: Color3
                 );
                 return;
             }
+            if st.settings.mcp_token.trim().is_empty() {
+                st.settings.mcp_token = super::new_mcp_token();
+                act.save = true;
+                super::mcp::retry();
+            }
+
+            let mut allow_write = st.settings.mcp_allow_write;
+            if ui
+                .checkbox(
+                    &mut allow_write,
+                    "Permitir que el agente proponga cambios (los aprobás vos)",
+                )
+                .changed()
+            {
+                st.settings.mcp_allow_write = allow_write;
+                act.save = true;
+            }
 
             ui.horizontal(|ui| {
                 ui.label("Puerto");
@@ -1051,13 +1078,17 @@ fn mcp_section(ui: &mut egui::Ui, st: &mut AiState, act: &mut Act, muted: Color3
                 }
             });
 
-            let url = format!("http://127.0.0.1:{}/mcp", st.settings.mcp_port);
+            let url = format!(
+                "http://127.0.0.1:{}/mcp?token={}",
+                st.settings.mcp_port, st.settings.mcp_token
+            );
             match super::mcp::status() {
                 super::mcp::Status::Running { .. } => {
                     ui.label(
                         RichText::new(format!(
-                            "{} Escuchando en {url}",
-                            egui_remixicon::icons::CHECKBOX_CIRCLE_LINE
+                            "{} Escuchando en 127.0.0.1:{}",
+                            egui_remixicon::icons::CHECKBOX_CIRCLE_LINE,
+                            st.settings.mcp_port
                         ))
                         .small()
                         .color(Color32::from_rgb(110, 190, 110)),
@@ -1075,28 +1106,51 @@ fn mcp_section(ui: &mut egui::Ui, st: &mut AiState, act: &mut Act, muted: Color3
             }
 
             ui.horizontal(|ui| {
-                ui.label(RichText::new("URL").small().color(muted));
-                ui.monospace(&url);
-                if ui.small_button("Copiar").clicked() {
-                    ui.ctx().copy_text(url.clone());
+                ui.label(RichText::new("Token").small().color(muted));
+                ui.add(
+                    egui::Label::new(RichText::new(&st.settings.mcp_token).monospace())
+                        .truncate(),
+                )
+                .on_hover_text(&st.settings.mcp_token);
+                if ui.small_button("Regenerar").clicked() {
+                    st.settings.mcp_token = super::new_mcp_token();
+                    act.save = true;
+                    super::mcp::retry();
                 }
             });
             ui.label(
                 RichText::new(
-                    "Solo lectura: el agente puede consultar el proyecto, no modificarlo.",
+                    "El token es obligatorio. Cualquier proceso que no lo tenga recibe 401. No compartas la URL con token.",
                 )
                 .small()
                 .color(muted),
             );
+
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("URL").small().color(muted));
+                ui.add(
+                    egui::Label::new(RichText::new(&url).monospace()).truncate(),
+                )
+                .on_hover_text(&url);
+                if ui.small_button("Copiar").clicked() {
+                    ui.ctx().copy_text(url.clone());
+                }
+            });
+            let note = if st.settings.mcp_allow_write {
+                "Escritura habilitada: el agente puede proponer cambios en documentos del proyecto abierto en memoria. Nada se aplica hasta que vos uses Aplicar, y nunca accede a archivos de tu PC."
+            } else {
+                "Solo lectura: el agente puede consultar el proyecto, no modificarlo."
+            };
+            ui.label(RichText::new(note).small().color(muted));
             if ui.small_button("Copiar configuración JSON").clicked() {
                 let config =
                     format!("{{\"mcpServers\":{{\"babylon\":{{\"url\":\"{url}\"}}}}}}");
                 ui.ctx().copy_text(config);
             }
-            ui.label(
-                RichText::new(format!("Claude Desktop (stdio): npx -y mcp-remote {url}"))
-                    .small()
-                    .color(muted),
-            );
+            let claude_cmd = format!("Claude Desktop (stdio): npx -y mcp-remote {url}");
+            ui.add(
+                egui::Label::new(RichText::new(&claude_cmd).small().color(muted)).truncate(),
+            )
+            .on_hover_text(&claude_cmd);
         });
 }
