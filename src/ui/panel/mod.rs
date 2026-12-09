@@ -199,29 +199,36 @@ fn content(ui: &mut egui::Ui, doc: &mut Document, view: &mut ViewSettings, pages
     let lang = view.language;
     let tr = lang.tr();
     egui::ScrollArea::vertical().show(ui, |ui| {
-        // Accesos directos a la rejilla de páginas y a la previsualización,
-        // sin pasar por el menú Ver.
+        // Accesos directos a la rejilla de páginas, a la previsualización y al
+        // modo concentración (solo la hoja, en pantalla completa), sin pasar
+        // por el menú Ver.
         let theme = view.theme;
         let pages_label = match lang {
-            crate::i18n::Language::Spanish => "⊞  Páginas",
-            crate::i18n::Language::English => "⊞  Pages",
-            crate::i18n::Language::Portuguese => "⊞  Páginas",
+            crate::i18n::Language::Spanish => "Páginas",
+            crate::i18n::Language::English => "Pages",
+            crate::i18n::Language::Portuguese => "Páginas",
         };
         let preview_label = match lang {
-            crate::i18n::Language::Spanish => "▣  Previsualizar",
-            crate::i18n::Language::English => "▣  Preview",
-            crate::i18n::Language::Portuguese => "▣  Prévia",
+            crate::i18n::Language::Spanish => "Previsualizar",
+            crate::i18n::Language::English => "Preview",
+            crate::i18n::Language::Portuguese => "Prévia",
+        };
+        let focus_label = match lang {
+            crate::i18n::Language::Spanish => "Concentración",
+            crate::i18n::Language::English => "Focus",
+            crate::i18n::Language::Portuguese => "Concentração",
         };
         let button = |label: &str| {
-            egui::Button::new(egui::RichText::new(label).size(11.0).color(color(theme.text)))
+            egui::Button::new(egui::RichText::new(label).size(10.0).color(color(theme.text)))
                 .fill(color(theme.card))
                 .stroke(egui::Stroke::new(1.0_f32, color(theme.border)))
         };
-        // Dos columnas exactas: evita que el contenido sea más ancho que el
+        // Columnas exactas: evita que el contenido sea más ancho que el
         // panel y lo haga crecer frame a frame.
         let mut go_pages = false;
         let mut go_preview = false;
-        ui.columns(2, |cols| {
+        let mut go_focus = false;
+        ui.columns(3, |cols| {
             let pages_resp = cols[0]
                 .add_sized(
                     [cols[0].available_width(), 26.0],
@@ -257,12 +264,38 @@ fn content(ui: &mut egui::Ui, doc: &mut Document, view: &mut ViewSettings, pages
                 cols[1].ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
             }
             go_preview = preview_resp.clicked();
+
+            let focus_resp = cols[2]
+                .add_sized(
+                    [cols[2].available_width(), 26.0],
+                    button(focus_label),
+                )
+                .on_hover_text(match lang {
+                    crate::i18n::Language::Spanish => {
+                        "Solo la hoja, en pantalla completa (Esc para salir)"
+                    }
+                    crate::i18n::Language::English => {
+                        "Just the page, fullscreen (Esc to exit)"
+                    }
+                    crate::i18n::Language::Portuguese => {
+                        "Só a folha, em tela cheia (Esc para sair)"
+                    }
+                });
+            if focus_resp.hovered() {
+                cols[2].ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            }
+            go_focus = focus_resp.clicked();
         });
         if go_pages {
             view.view_mode = ViewMode::Pages;
         }
         if go_preview {
             view.view_mode = ViewMode::Preview;
+        }
+        if go_focus {
+            view.focus_mode = true;
+            ui.ctx()
+                .send_viewport_cmd(egui::ViewportCommand::Fullscreen(true));
         }
         ui.add_space(8.0);
 

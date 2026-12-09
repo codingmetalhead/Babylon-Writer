@@ -39,6 +39,8 @@ pub fn exit_focus(ctx: &Context, view: &mut ViewSettings) {
         .show(ctx, |ui| {
             if ui.button(tr.exit_focus_btn).clicked() {
                 view.focus_mode = false;
+                ui.ctx()
+                    .send_viewport_cmd(egui::ViewportCommand::Fullscreen(false));
             }
         });
 }

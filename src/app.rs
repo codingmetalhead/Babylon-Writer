@@ -833,7 +833,9 @@ impl NovelEditor {
                     let theme = self.view.theme;
                     let focused = pane == self.view.focused_pane;
                     let accent = crate::theme::color(theme.accent);
-                    let header_h = 20.0;
+                    // En concentración no hay cabecera de panel: la hoja ocupa
+                    // todo el rectángulo, sin título, cierre ni menú.
+                    let header_h = if self.view.focus_mode { 0.0 } else { 20.0 };
                     let header = egui::Rect::from_min_size(
                         pane_rect.min,
                         egui::vec2(pane_rect.width(), header_h),
@@ -851,6 +853,7 @@ impl NovelEditor {
 
                     ui.painter()
                         .rect_filled(pane_rect, 5.0, crate::theme::color(theme.editor));
+                    if !self.view.focus_mode {
                     ui.painter().rect_filled(
                         header,
                         5.0,
@@ -957,6 +960,7 @@ impl NovelEditor {
                             }
                         });
                     });
+                    }
 
                     if let Some(tab) = tab {
                         let mut pane_view = self.view.clone();
@@ -1420,6 +1424,7 @@ impl eframe::App for NovelEditor {
         } else if escape_pressed && self.view.focus_mode {
             self.view.focus_mode = false;
             actions.toggle_focus = false;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(false));
         }
         if escape_pressed
             && (self.view.view_mode.is_reader()
@@ -1566,6 +1571,9 @@ impl NovelEditor {
         }
         if a.toggle_focus {
             self.view.focus_mode = !self.view.focus_mode;
+            if !self.view.focus_mode {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(false));
+            }
         }
         if a.toggle_pages {
             self.view.view_mode = if self.view.view_mode == ViewMode::Pages {
