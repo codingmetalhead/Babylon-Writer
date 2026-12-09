@@ -1083,6 +1083,79 @@ fn zoom_pending_scroll_id(pane: usize) -> Id {
     Id::new(("editor_zoom_pending_scroll", pane))
 }
 
+fn page_stride_id(pane: usize) -> Id {
+    Id::new(("editor_page_stride", pane))
+}
+
+fn page_nav_target_id(pane: usize) -> Id {
+    Id::new(("editor_page_nav_target", pane))
+}
+
+/// Colapsa dos o más saltos de línea (con espacios o tabulaciones entre ellos)
+/// en un solo salto. Devuelve el texto nuevo y, para cada límite de carácter
+/// del original, su nuevo índice, para poder recolocar el caret.
+pub(crate) fn collapse_blank_lines(text: &str) -> (String, Vec<usize>) {
+    collapse_blank_lines_protected(text, None)
+}
+
+/// Igual que [`collapse_blank_lines`], pero deja intacto el hueco de líneas
+/// vacías donde está el caret (y la línea que ese hueco introduce), para no
+/// borrar el párrafo que el usuario acaba de abrir. Cuando el caret se va, el
+/// hueco vuelve a colapsar en el siguiente chequeo.
+pub(crate) fn collapse_blank_lines_protected(
+    text: &str,
+    protect: Option<usize>,
+) -> (String, Vec<usize>) {
+    let chars: Vec<char> = text.chars().collect();
+    let n = chars.len();
+    let mut map = vec![0usize; n + 1];
+    let mut out = String::with_capacity(text.len());
+    let mut out_len = 0usize;
+    let mut i = 0usize;
+    while i < n {
+        if chars[i] == '\n' {
+            let mut newlines = 1usize;
+            let mut j = i + 1;
+            loop {
+                let mut k = j;
+                while k < n && matches!(chars[k], ' ' | '\t' | '\r') {
+                    k += 1;
+                }
+                if k < n && chars[k] == '\n' {
+                    newlines += 1;
+                    j = k + 1;
+                } else {
+                    break;
+                }
+            }
+            // Línea siguiente al hueco: si el caret cae dentro o en ella, no
+            // se colapsa todavía.
+            let line_end = chars[j..]
+                .iter()
+                .position(|&c| c == '\n')
+                .map(|k| j + k)
+                .unwrap_or(n);
+            let protected = protect.is_some_and(|p| p >= i && p <= line_end);
+            if newlines >= 2 && !protected {
+                map[i] = out_len;
+                for slot in map.iter_mut().take(j + 1).skip(i + 1) {
+                    *slot = out_len + 1;
+                }
+                out.push('\n');
+                out_len += 1;
+                i = j;
+                continue;
+            }
+        }
+        map[i] = out_len;
+        out.push(chars[i]);
+        out_len += 1;
+        i += 1;
+    }
+    map[n] = out_len;
+    (out, map)
+}
+
 /// Scroll vertical para dejar el caret a `relative_y` del viewport
 /// (o centrado si no era visible). Queda clampado al rango válido.
 fn zoom_anchor_scroll_offset(
@@ -1113,6 +1186,27 @@ pub fn show_in(
 ) -> usize {
     let mut pages = 1;
     let ctx = ui.ctx().clone();
+    // En modo concentración, Ctrl + Flecha arriba/abajo pasa a la hoja
+    // anterior o siguiente. Solo actúa en el panel enfocado y consume la
+    // tecla para que el editor de texto no la use para mover el cursor.
+    let page_step = if view.focus_mode
+        && pane
+            == ctx
+                .data(|d| d.get_temp::<usize>(Id::new("focused_pane")))
+                .unwrap_or(0)
+    {
+        let down = ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::ArrowDown));
+        let up = ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::ArrowUp));
+        if down {
+            Some(1)
+        } else if up {
+            Some(-1)
+        } else {
+            None
+        }
+    } else {
+        None
+    };
     let show_subtitle = view.shows_subtitle();
     let show_footer = view.shows_footer();
     let res_dir = doc.resources_dir();
@@ -1172,6 +1266,7 @@ pub fn show_in(
 
             let format = view.effective_format(&doc.format);
             let m = Metrics::new(&format, view.zoom);
+            ctx.data_mut(|d| d.insert_temp(page_stride_id(pane), m.page_h + PAGE_GAP));
             let (_, ink) = view.paper.colors();
             let size = format.font_size * view.zoom;
             let font = format.font_id(&view.font_names, size);
@@ -1269,6 +1364,22 @@ pub fn show_in(
                     (galley, count, resource_placements, placed_image, md_decos)
                 };
             pages = count;
+
+            // Si venimos de navegar de hoja con Ctrl+flecha, colapsamos la
+            // selección y llevamos el cursor al inicio de la hoja nueva para
+            // que las flechas normales continúen en la hoja visible.
+            if let Some(target_page) =
+                ctx.data_mut(|d| d.remove_temp::<usize>(page_nav_target_id(pane)))
+            {
+                let stride = m.page_h + PAGE_GAP;
+                let pos = egui::vec2(0.0, target_page as f32 * stride + 1.0);
+                let char_index = galley.cursor_from_pos(pos).ccursor.index;
+                let total = doc.text.chars().count();
+                let idx = char_index.min(total);
+                clear_last_selection(&ctx, pane);
+                set_selection(&ctx, idx, idx, pane);
+                ctx.request_repaint();
+            }
 
             // Los encabezados "# " del texto solo son capítulos en Historia. En las
             // demás secciones la banda de título edita el título del documento.
@@ -1510,6 +1621,34 @@ pub fn show_in(
                         .lock_focus(!super::find::is_open(ui.ctx()))
                         .layouter(&mut layouter)
                         .show(ui);
+                    // Colapsa las líneas vacías solo cuando el caret ya no está
+                    // en ese hueco (ni en la línea que abre). Así, si el usuario
+                    // pulsa Enter para escribir un párrafo nuevo, se respeta;
+                    // al salir de ahí y quedar vacío, se limpia.
+                    if view.collapse_blank_lines {
+                        let (caret_a, _) = selection(&ctx, &doc.text, pane);
+                        let sig = (doc.text.chars().count(), caret_a);
+                        let sig_id = Id::new(("editor_collapse_sig", pane));
+                        if ctx.data(|d| d.get_temp::<(usize, usize)>(sig_id)) != Some(sig) {
+                            let (clean, map) =
+                                collapse_blank_lines_protected(&doc.text, Some(caret_a));
+                            if clean != doc.text {
+                                let new_len = clean.chars().count();
+                                let caret_new = map
+                                    .get(caret_a)
+                                    .copied()
+                                    .unwrap_or(caret_a)
+                                    .min(new_len);
+                                doc.text = clean;
+                                doc.dirty = true;
+                                set_selection(&ctx, caret_new, caret_new, pane);
+                                let sig = (new_len, caret_new);
+                                ctx.data_mut(|d| d.insert_temp(sig_id, sig));
+                            } else {
+                                ctx.data_mut(|d| d.insert_temp(sig_id, sig));
+                            }
+                        }
+                    }
                     let caret_sample = te_out.cursor_range.map(|range| {
                         let start = range.sorted_cursors()[0];
                         let rect = te_out.galley.pos_from_cursor(&start);
@@ -1853,6 +1992,26 @@ pub fn show_in(
             caret_sample
         });
 
+    if let Some(dir) = page_step {
+        let stride = ctx
+            .data(|d| d.get_temp::<f32>(page_stride_id(pane)))
+            .unwrap_or(0.0);
+        if stride > 1.0 {
+            let max_off = (scroll_out.content_size.y - scroll_out.inner_rect.height()).max(0.0);
+            let last = pages.saturating_sub(1) as i32;
+            let cur = ((scroll_out.state.offset.y - PAGE_GAP) / stride)
+                .round()
+                .max(0.0) as i32;
+            let page = (cur + dir as i32).clamp(0, last) as usize;
+            let target = (PAGE_GAP + page as f32 * stride).clamp(0.0, max_off);
+            if (target - scroll_out.state.offset.y).abs() > 0.5 {
+                ctx.data_mut(|d| d.insert_temp(page_nav_target_id(pane), page));
+                ctx.data_mut(|d| d.insert_temp(zoom_pending_scroll_id(pane), target));
+                ctx.request_repaint();
+            }
+        }
+    }
+
     if !view.fit {
         if let Some((caret_screen_y, caret_h)) = scroll_out.inner {
             let viewport = scroll_out.inner_rect;
@@ -2006,5 +2165,61 @@ mod tests {
             zoom_anchor_scroll_offset(2000.0, 20.0, 10.0, true, 300.0, 500.0),
             200.0
         );
+    }
+
+    #[test]
+    fn collapse_removes_single_blank_line() {
+        let (out, _) = collapse_blank_lines("párrafo uno\n\npárrafo dos");
+        assert_eq!(out, "párrafo uno\npárrafo dos");
+    }
+
+    #[test]
+    fn collapse_handles_extra_and_indented_blank_lines() {
+        let (out, _) = collapse_blank_lines("a\n\n\nb\n   \n\t\nc");
+        assert_eq!(out, "a\nb\nc");
+    }
+
+    #[test]
+    fn collapse_keeps_text_without_blank_lines() {
+        let src = "uno\ndos\ntres\n";
+        let (out, map) = collapse_blank_lines(src);
+        assert_eq!(out, src);
+        assert_eq!(map.len(), src.chars().count() + 1);
+        assert_eq!(map[0], 0);
+    }
+
+    #[test]
+    fn collapse_map_points_to_joined_break() {
+        let src = "ab\n\ncd";
+        let (out, map) = collapse_blank_lines(src);
+        assert_eq!(out, "ab\ncd");
+        // El caret tras el primer salto queda justo después del salto colapsado.
+        assert_eq!(map[2], 2);
+        assert_eq!(map[3], 3);
+        assert_eq!(map[4], 3);
+        assert_eq!(map[5], 4);
+        assert_eq!(map[6], 5);
+    }
+
+    #[test]
+    fn collapse_protected_keeps_open_paragraph() {
+        let src = "uno\n\ndos";
+        // El caret dentro del hueco o en la línea que abre: no se colapsa.
+        for caret in 3..=8 {
+            let (out, _) = collapse_blank_lines_protected(src, Some(caret));
+            assert_eq!(out, src, "caret {caret}");
+        }
+        // El caret en el párrafo anterior: sí se colapsa.
+        let (out, _) = collapse_blank_lines_protected(src, Some(1));
+        assert_eq!(out, "uno\ndos");
+    }
+
+    #[test]
+    fn collapse_protected_trailing_blank_line() {
+        let src = "uno\n\n";
+        let (out, _) = collapse_blank_lines_protected(src, Some(5));
+        assert_eq!(out, src);
+        let (out, _) = collapse_blank_lines_protected(src, Some(1));
+        assert_eq!(out, "uno\n");
     }
 }
