@@ -776,6 +776,7 @@ impl NovelEditor {
     /// Dibuja la zona central: uno o varios paneles con su propia página.
     fn show_editor_panes(&mut self, ctx: &egui::Context) {
         self.view.sync_panes();
+        ctx.data_mut(|d| d.insert_temp(egui::Id::new("focused_pane"), self.view.focused_pane));
         let bg = crate::theme::color(self.view.theme.editor);
         let tr = self.view.language.tr();
         let mut focused_pages = self.pages;
@@ -1349,7 +1350,7 @@ impl eframe::App for NovelEditor {
                     self.last_monitor_size = ctx.input(|i| i.viewport().monitor_size);
                 }
                 #[cfg(all(feature = "ai-assistant", not(target_arch = "wasm32")))]
-                crate::ai::background_tick(ctx, &self.view, &mut self.doc);
+                crate::ai::background_tick(ctx, &mut self.view, &mut self.doc);
                 return;
             }
         }
@@ -1400,7 +1401,7 @@ impl eframe::App for NovelEditor {
                 self.set_window_title(ctx, app_title.to_owned());
                 ui::overlays::update_banner(ctx, &mut self.view, &mut self.pending_update);
                 #[cfg(all(feature = "ai-assistant", not(target_arch = "wasm32")))]
-                crate::ai::background_tick(ctx, &self.view, &mut self.doc);
+                crate::ai::background_tick(ctx, &mut self.view, &mut self.doc);
                 return;
             }
         }
@@ -1644,7 +1645,7 @@ impl NovelEditor {
 
         // Resúmenes del asistente: en todas las vistas y modos (el panel del asistente no hace falta).
         #[cfg(all(feature = "ai-assistant", not(target_arch = "wasm32")))]
-        crate::ai::background_tick(ctx, &self.view, &mut self.doc);
+        crate::ai::background_tick(ctx, &mut self.view, &mut self.doc);
     }
 }
 

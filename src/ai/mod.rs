@@ -69,6 +69,11 @@ pub struct AiSettings {
     pub mcp_enabled: bool,
     /// Puerto local del servidor MCP (siempre en 127.0.0.1).
     pub mcp_port: u16,
+    /// Token local obligatorio para autenticar clientes MCP.
+    pub mcp_token: String,
+    /// Permitir que un agente externo modifique el proyecto abierto por MCP.
+    /// Solo aplica a documentos en memoria; nunca escribe archivos del sistema.
+    pub mcp_allow_write: bool,
     /// Ancho recordado del panel del asistente.
     pub panel_width: f32,
 }
@@ -86,6 +91,8 @@ impl Default for AiSettings {
             ram_limit_pct: background::DEFAULT_RAM_LIMIT_PCT,
             mcp_enabled: false,
             mcp_port: 8765,
+            mcp_token: String::new(),
+            mcp_allow_write: false,
             panel_width: 340.0,
         }
     }
@@ -113,6 +120,25 @@ impl AiSettings {
             }
         }
     }
+}
+
+/// Genera un token local para autenticar clientes MCP. No usa dependencias
+/// externas: mezcla tiempo de alta resolución con el id del proceso.
+pub(super) fn new_mcp_token() -> String {
+    use std::time::{SystemTime, UNIX_EPOCH};
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0) as u64;
+    let mut x = nanos ^ ((std::process::id() as u64) << 32) ^ 0x9E37_79B9_7F4A_7C15;
+    let mut out = String::with_capacity(32);
+    for _ in 0..4 {
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        out.push_str(&format!("{:08x}", (x & 0xffff_ffff) as u32));
+    }
+    out
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -550,18 +576,27 @@ pub(crate) fn reset_project_state(st: &mut AiState) {
 
 /// Resumen en segundo plano: se llama una vez por frame desde `app`, en cualquier vista
 /// (también con el splash, la pantalla de inicio o el modo foco), así arranca apenas se abre un .novel.
-pub fn background_tick(ctx: &Context, view: &ViewSettings, doc: &mut Document) {
+pub fn background_tick(ctx: &Context, view: &mut ViewSettings, doc: &mut Document) {
     let shared = state(ctx);
     // Servidor MCP: ajustar el estado y responder a los agentes externos con el
     // proyecto vivo. Va antes de bloquear el estado del asistente.
-    let (mcp_enabled, mcp_port) = {
-        let guard = lock(&shared);
-        (guard.settings.mcp_enabled, guard.settings.mcp_port)
+    let (mcp_enabled, mcp_port, mcp_allow_write, mcp_token) = {
+        let mut guard = lock(&shared);
+        if guard.settings.mcp_enabled && guard.settings.mcp_token.trim().is_empty() {
+            guard.settings.mcp_token = new_mcp_token();
+            guard.settings.save();
+        }
+        (
+            guard.settings.mcp_enabled,
+            guard.settings.mcp_port,
+            guard.settings.mcp_allow_write,
+            guard.settings.mcp_token.clone(),
+        )
     };
-    mcp::ensure(mcp_enabled, mcp_port);
-    mcp::pump(ctx, view, doc);
+    mcp::ensure(mcp_enabled, mcp_port, &mcp_token);
 
     let mut guard = lock(&shared);
+    mcp::pump(ctx, view, doc, &mut guard, mcp_allow_write);
     background::tick(ctx, &mut guard, view, doc);
 }
 

@@ -1,9 +1,10 @@
 //! Servidor MCP local (solo escritorio).
 //!
 //! Permite que un agente externo (Cursor, Cline, Claude Code, etc.) se conecte
-//! por MCP a Babylon y lea el proyecto abierto. El servidor escucha únicamente
-//! en `127.0.0.1` y es de solo lectura: expone el proyecto como herramientas y
-//! recursos, pero nunca modifica el documento.
+//! por MCP a Babylon y consulte el proyecto abierto. Si el usuario habilita la
+//! escritura, también puede modificar documentos del proyecto en memoria.
+//! El servidor escucha únicamente en `127.0.0.1` y NUNCA accede al sistema de
+//! archivos: no lee ni escribe rutas del disco, solo el estado vivo del proyecto.
 //!
 //! Transporte: Streamable HTTP sobre `POST http://127.0.0.1:<puerto>/mcp`.
 //! La interfaz (hilo de egui) procesa las llamadas en `pump`, así el agente ve
@@ -12,7 +13,9 @@
 use crate::{
     document::Document,
     settings::{ViewSettings, WorkbenchSection},
+    ui::workspace::{open_and_focus_tab, save_current_into_view},
 };
+use super::{AiState, ChangeKind, Target};
 use eframe::egui::Context;
 use serde_json::{json, Value};
 use std::{
@@ -42,6 +45,8 @@ struct Shared {
     queue: Mutex<Vec<Pending>>,
     /// Contexto de egui, para despertar la interfaz cuando llega un pedido MCP.
     ctx: Mutex<Option<Context>>,
+    /// Token local obligatorio para aceptar pedidos.
+    token: Mutex<String>,
 }
 
 impl Shared {
@@ -90,7 +95,7 @@ pub enum Status {
 }
 
 /// Ajusta el servidor al estado pedido. Se llama una vez por frame.
-pub fn ensure(enabled: bool, port: u16) -> Status {
+pub fn ensure(enabled: bool, port: u16, token: &str) -> Status {
     let mut guard = servers().lock().unwrap_or_else(|e| e.into_inner());
     if !enabled {
         if guard.is_some() {
@@ -99,7 +104,13 @@ pub fn ensure(enabled: bool, port: u16) -> Status {
         *last_error().lock().unwrap_or_else(|e| e.into_inner()) = None;
         return Status::Stopped;
     }
-    if guard.as_ref().is_some_and(|r| r.port == port) {
+    if let Some(running) = guard.as_ref().filter(|r| r.port == port) {
+        // El token puede haber cambiado (por ejemplo, «Regenerar»).
+        *running
+            .shared
+            .token
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = token.to_owned();
         return Status::Running { port };
     }
     // Cambió el puerto o estaba apagado: cerrar lo anterior.
@@ -115,7 +126,7 @@ pub fn ensure(enabled: bool, port: u16) -> Status {
         }
     }
 
-    match start(port) {
+    match start(port, token) {
         Ok(running) => {
             *guard = Some(running);
             *last_error().lock().unwrap_or_else(|e| e.into_inner()) = None;
@@ -150,7 +161,7 @@ pub fn status() -> Status {
     Status::Stopped
 }
 
-fn start(port: u16) -> Result<Running, String> {
+fn start(port: u16, token: &str) -> Result<Running, String> {
     let listener = TcpListener::bind(("127.0.0.1", port))
         .map_err(|e| format!("No se pudo abrir el puerto {port}: {e}"))?;
     let port = listener
@@ -160,7 +171,10 @@ fn start(port: u16) -> Result<Running, String> {
     listener
         .set_nonblocking(true)
         .map_err(|e| format!("No se pudo preparar el puerto {port}: {e}"))?;
-    let shared = Arc::new(Shared::default());
+    let shared = Arc::new(Shared {
+        token: Mutex::new(token.to_owned()),
+        ..Default::default()
+    });
     let stop = Arc::new(AtomicBool::new(false));
     let shared2 = shared.clone();
     let stop2 = stop.clone();
@@ -193,7 +207,15 @@ fn accept_loop(listener: TcpListener, shared: Arc<Shared>, stop: Arc<AtomicBool>
 }
 
 /// Procesa los pedidos pendientes con el estado vivo del proyecto.
-pub fn pump(ctx: &Context, view: &ViewSettings, doc: &Document) {
+/// `allow_write` habilita crear propuestas de cambio; aun así nunca se toca el
+/// sistema de archivos. La propuesta se aplica solo cuando el autor la aprueba.
+pub fn pump(
+    ctx: &Context,
+    view: &mut ViewSettings,
+    doc: &mut Document,
+    st: &mut AiState,
+    allow_write: bool,
+) {
     let shared = {
         let guard = servers().lock().unwrap_or_else(|e| e.into_inner());
         match guard.as_ref() {
@@ -207,9 +229,10 @@ pub fn pump(ctx: &Context, view: &ViewSettings, doc: &Document) {
         queue.drain(..).collect()
     };
     for req in pending {
-        let result = handle_ui(&req.method, &req.params, view, doc);
+        let result = handle_ui(&req.method, &req.params, view, doc, st, allow_write);
         let _ = req.reply.send(result);
     }
+    ctx.request_repaint();
 }
 
 // ───────────────────────── HTTP ─────────────────────────
@@ -219,14 +242,24 @@ fn handle_conn(mut stream: TcpStream, shared: Arc<Shared>) {
     let _ = stream.set_nonblocking(false);
     let _ = stream.set_read_timeout(Some(Duration::from_secs(20)));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(20)));
-    let (method, _path, body) = match read_http(&mut stream) {
+    let (method, path, body) = match read_http(&mut stream) {
         Ok(v) => v,
         Err(_) => return,
     };
 
     let (status, payload) = match method.as_str() {
         "OPTIONS" => (204, String::new()),
-        "POST" => handle_post(&body, &shared),
+        "POST" => {
+            if !token_matches(&path, &shared) {
+                (
+                    401,
+                    json!({ "error": "Token MCP inválido o ausente. Usá la URL con ?token=… que muestra Babylon." })
+                        .to_string(),
+                )
+            } else {
+                handle_post(&body, &shared)
+            }
+        }
         "GET" | "HEAD" => (
             405,
             json!({
@@ -237,6 +270,27 @@ fn handle_conn(mut stream: TcpStream, shared: Arc<Shared>) {
         _ => (405, json!({ "error": "Método no permitido" }).to_string()),
     };
     write_http(&mut stream, status, &payload);
+}
+
+/// Valida el token obligatorio del query string (`/mcp?token=…`).
+fn token_matches(path: &str, shared: &Shared) -> bool {
+    let expected = shared
+        .token
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
+    if expected.trim().is_empty() {
+        return false;
+    }
+    let Some((_, query)) = path.split_once('?') else {
+        return false;
+    };
+    let provided = query.split('&').find_map(|pair| {
+        pair.split_once('=')
+            .filter(|(key, _)| *key == "token")
+            .map(|(_, value)| value)
+    });
+    provided.is_some_and(|value| value == expected)
 }
 
 fn read_http(stream: &mut TcpStream) -> Result<(String, String, Vec<u8>), String> {
@@ -300,6 +354,7 @@ fn write_http(stream: &mut TcpStream, status: u16, body: &str) {
         202 => "Accepted",
         204 => "No Content",
         400 => "Bad Request",
+        401 => "Unauthorized",
         405 => "Method Not Allowed",
         _ => "Internal Server Error",
     };
@@ -308,10 +363,8 @@ fn write_http(stream: &mut TcpStream, status: u16, body: &str) {
          Content-Type: application/json; charset=utf-8\r\n\
          Content-Length: {}\r\n\
          Connection: close\r\n\
-         Access-Control-Allow-Origin: *\r\n\
-         Access-Control-Allow-Methods: POST, GET, OPTIONS\r\n\
-         Access-Control-Allow-Headers: Content-Type, Accept, Mcp-Session-Id\r\n\
-         Cache-Control: no-store\r\n\r\n",
+         Cache-Control: no-store\r\n\
+         X-Content-Type-Options: nosniff\r\n\r\n",
         body.len()
     );
     let _ = stream.write_all(head.as_bytes());
@@ -418,7 +471,7 @@ fn direct_method(method: &str, params: &Value) -> Option<RpcResult> {
                     "name": "babylon-writer",
                     "version": env!("CARGO_PKG_VERSION")
                 },
-                "instructions": "Acceso de solo lectura al proyecto abierto en Babylon Writer. Usá babylon_project_info para orientarte y babylon_read_document para leer."
+                "instructions": "Acceso al proyecto abierto en Babylon Writer, solo en memoria. Usá babylon_project_info para orientarte y babylon_read_document para leer. La escritura (babylon_write_document) solo funciona si el autor la habilitó: crea una propuesta que el autor aprueba o rechaza en Babylon, y nunca toca archivos del sistema."
             })))
         }
         "ping" => Some(Ok(json!({}))),
@@ -440,7 +493,14 @@ fn rpc_error(id: Value, code: i64, message: &str) -> Value {
 
 // ───────────────────────── MCP: interfaz con la app ─────────────────────────
 
-fn handle_ui(method: &str, params: &Value, view: &ViewSettings, doc: &Document) -> RpcResult {
+fn handle_ui(
+    method: &str,
+    params: &Value,
+    view: &mut ViewSettings,
+    doc: &mut Document,
+    st: &mut AiState,
+    allow_write: bool,
+) -> RpcResult {
     match method {
         "tools/call" => {
             let name = params
@@ -451,7 +511,7 @@ fn handle_ui(method: &str, params: &Value, view: &ViewSettings, doc: &Document) 
                 .get("arguments")
                 .cloned()
                 .unwrap_or_else(|| json!({}));
-            match call_tool(name, &args, view, doc) {
+            match call_tool(name, &args, view, doc, st, allow_write) {
                 Ok(value) => {
                     let text = serde_json::to_string_pretty(&value)
                         .unwrap_or_else(|_| value.to_string());
@@ -488,6 +548,11 @@ fn tool_defs() -> Value {
         "enum": ["story", "characters", "worldbuilding", "drafts", "outline", "notes", "resources"],
         "description": "Categoría del workbench. Historia, personajes, mundo, borradores, esquema, notas o recursos."
     });
+    let writable_section_schema = json!({
+        "type": "string",
+        "enum": ["story", "characters", "worldbuilding", "drafts", "outline", "notes"],
+        "description": "Categoría del workbench editable. Recursos no se puede escribir."
+    });
     json!([
         {
             "name": "babylon_project_info",
@@ -505,7 +570,7 @@ fn tool_defs() -> Value {
         },
         {
             "name": "babylon_read_document",
-            "description": "Devuelve el texto completo de un documento del proyecto. Usá el índice que devuelve babylon_list_documents.",
+            "description": "Devuelve el texto completo de un documento del proyecto (en memoria). Usá el índice que devuelve babylon_list_documents. Los recursos no exponen su contenido por MCP para no acceder al sistema de archivos.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -539,11 +604,32 @@ fn tool_defs() -> Value {
             "name": "babylon_book_metadata",
             "description": "Metadatos de publicación: autor, sinopsis, lema, editorial, año y portadas.",
             "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false }
+        },
+        {
+            "name": "babylon_write_document",
+            "description": "Propone reemplazar el texto completo de un documento existente del proyecto abierto. NO aplica el cambio: crea una propuesta que el autor debe aprobar o rechazar en el popup de cambios de Babylon. Solo opera sobre la copia en memoria del proyecto; nunca escribe ni lee archivos del sistema. Requiere que el autor haya habilitado la escritura.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "section": writable_section_schema,
+                    "index": { "type": "integer", "minimum": 0 },
+                    "text": { "type": "string" }
+                },
+                "required": ["section", "index", "text"],
+                "additionalProperties": false
+            }
         }
     ])
 }
 
-fn call_tool(name: &str, args: &Value, view: &ViewSettings, doc: &Document) -> RpcResult {
+fn call_tool(
+    name: &str,
+    args: &Value,
+    view: &mut ViewSettings,
+    doc: &mut Document,
+    st: &mut AiState,
+    allow_write: bool,
+) -> RpcResult {
     match name {
         "babylon_project_info" => Ok(project_info(view, doc)),
         "babylon_list_documents" => {
@@ -589,6 +675,42 @@ fn call_tool(name: &str, args: &Value, view: &ViewSettings, doc: &Document) -> R
             Ok(search(view, doc, query, filter, limit))
         }
         "babylon_book_metadata" => Ok(book_metadata(view)),
+        "babylon_write_document" => {
+            if !allow_write {
+                return Err((
+                    -32003,
+                    "Escritura deshabilitada. El autor debe activar «Permitir escritura» en el panel del asistente (MCP).".to_owned(),
+                ));
+            }
+            let section = args
+                .get("section")
+                .and_then(|v| v.as_str())
+                .and_then(parse_section)
+                .ok_or((-32602, "Falta section o es inválida".to_owned()))?;
+            if section == WorkbenchSection::Resources {
+                return Err((
+                    -32602,
+                    "Los recursos son archivos del sistema y no se pueden escribir por MCP.".to_owned(),
+                ));
+            }
+            let index = args
+                .get("index")
+                .and_then(|v| v.as_u64())
+                .ok_or((-32602, "Falta index".to_owned()))? as usize;
+            let text = args
+                .get("text")
+                .and_then(|v| v.as_str())
+                .ok_or((-32602, "Falta text".to_owned()))?;
+            propose_document(st, view, doc, section, index, text)?;
+            Ok(json!({
+                "section": section_key(section),
+                "index": index,
+                "chars": text.chars().count(),
+                "in_memory": true,
+                "pending_approval": true,
+                "note": "Propuesta creada. Abrí Babylon y usá Aplicar o Descartar en el popup de cambios; todavía no se modificó nada."
+            }))
+        }
         _ => Err((-32602, format!("Herramienta desconocida: {name}"))),
     }
 }
@@ -783,10 +905,82 @@ fn text_of(view: &ViewSettings, section: WorkbenchSection, index: usize) -> Opti
     }
 }
 
-/// Lee un documento. Para recursos de texto lee el archivo del disco.
+/// Crea una propuesta de reemplazo del documento completo, sin aplicarla.
+/// Abre el documento destino para que el popup muestre el texto correcto y deja
+/// la decisión al autor (Aplicar / Descartar). Nunca escribe archivos del sistema.
+fn propose_document(
+    st: &mut AiState,
+    view: &mut ViewSettings,
+    doc: &mut Document,
+    section: WorkbenchSection,
+    index: usize,
+    text: &str,
+) -> Result<(), (i64, String)> {
+    let missing = || (-32602, "Documento no encontrado".to_owned());
+    if section == WorkbenchSection::Resources {
+        return Err((
+            -32602,
+            "Los recursos son archivos del sistema y no se pueden escribir por MCP.".to_owned(),
+        ));
+    }
+    let title = match section {
+        WorkbenchSection::Story => view.chapters.get(index).map(|c| c.title.clone()),
+        WorkbenchSection::Resources => None,
+        _ => view.entry(section, index).map(|e| e.title.clone()),
+    }
+    .ok_or_else(missing)?;
+    if doc.path.is_none() {
+        return Err((-32003, "No hay un proyecto abierto en Babylon.".to_owned()));
+    }
+    if !st.settings.enabled {
+        return Err((
+            -32003,
+            "El asistente está desactivado: no puedo mostrar la propuesta para aprobar.".to_owned(),
+        ));
+    }
+    // Si el documento pedido no es el activo, guardar lo editado y abrirlo para
+    // que la vista doble compare contra el texto correcto.
+    if view.active_section != Some(section) || view.active_index != Some(index) {
+        save_current_into_view(doc, view);
+        open_and_focus_tab(section, index, doc, view);
+    }
+    let len = doc.text.chars().count();
+    if doc.text == text {
+        return Err((-32602, "El texto propuesto es idéntico al actual.".to_owned()));
+    }
+    let pane = view.focused_pane;
+    let tab = view.pane_tabs.get(pane).copied().flatten();
+    st.changes.push(ChangeKind::Text {
+        target: Target {
+            tab,
+            pane,
+            start: 0,
+            end: len,
+            original: doc.text.clone(),
+            from_selection: false,
+        },
+        replacement: text.to_owned(),
+        blocked: None,
+    });
+    st.diff_open = Some(st.changes.len() - 1);
+    st.diff_center = true;
+    st.open = true;
+    st.error = None;
+    st.notice = None;
+    super::push_assistant(
+        st,
+        format!(
+            "Propuesta recibida por MCP para «{title}» ({}). Revisala y elegí Aplicar o Descartar; todavía no se modificó nada.",
+            section_key(section)
+        ),
+    );
+    Ok(())
+}
+
+/// Lee un documento desde la memoria del proyecto. No toca el sistema de archivos.
 fn read_doc(
     view: &ViewSettings,
-    doc: &Document,
+    _doc: &Document,
     section: WorkbenchSection,
     index: usize,
 ) -> Result<(String, String), (i64, String)> {
@@ -799,24 +993,13 @@ fn read_doc(
             .ok_or_else(missing),
         WorkbenchSection::Resources => {
             let resource = view.resources.get(index).ok_or_else(missing)?;
-            if resource.is_image {
-                return Ok((
-                    resource.title.clone(),
-                    format!("[imagen: {}]", resource.file_name),
-                ));
-            }
-            let path = doc.resources_dir().join(&resource.file_name);
-            let too_big = std::fs::metadata(&path).map(|m| m.len() > 4 * 1024 * 1024);
-            if too_big.unwrap_or(false) {
-                return Ok((
-                    resource.title.clone(),
-                    format!("[archivo grande: {}]", resource.file_name),
-                ));
-            }
-            let text = std::fs::read_to_string(&path).unwrap_or_else(|_| {
-                format!("[no se pudo leer el archivo {}]", resource.file_name)
-            });
-            Ok((resource.title.clone(), text))
+            Ok((
+                resource.title.clone(),
+                format!(
+                    "[recurso del proyecto: {}. El contenido no se expone por MCP para no acceder al sistema de archivos.]",
+                    resource.file_name
+                ),
+            ))
         }
         _ => view
             .entry(section, index)
@@ -1032,16 +1215,63 @@ mod tests {
             &shared,
         )
         .expect("respuesta");
-        assert_eq!(tools["result"]["tools"].as_array().unwrap().len(), 6);
+        assert_eq!(tools["result"]["tools"].as_array().unwrap().len(), 7);
+    }
+
+    #[test]
+    fn escribir_documento_crea_propuesta_sin_aplicar() {
+        let mut view = ViewSettings::new(Vec::new());
+        let mut doc = Document::new();
+        doc.path = Some(std::path::PathBuf::from("proyecto.novel"));
+        doc.text = "texto original".into();
+        let mut st = crate::ai::AiState::new();
+        st.settings.enabled = true;
+        view.chapters.push(crate::settings::ChapterItem::new(
+            0,
+            "Capítulo".into(),
+            "texto original".into(),
+        ));
+        view.active_section = Some(WorkbenchSection::Story);
+        view.active_index = Some(0);
+        let args = json!({ "section": "story", "index": 0, "text": "texto nuevo" });
+
+        // Sin permiso: rechaza y no crea propuesta.
+        let denied = call_tool(
+            "babylon_write_document",
+            &args,
+            &mut view,
+            &mut doc,
+            &mut st,
+            false,
+        );
+        assert!(denied.is_err());
+        assert!(st.changes.is_empty());
+        assert_eq!(doc.text, "texto original");
+
+        // Con permiso: crea la propuesta y abre el diff, pero no modifica nada.
+        let ok = call_tool(
+            "babylon_write_document",
+            &args,
+            &mut view,
+            &mut doc,
+            &mut st,
+            true,
+        );
+        assert!(ok.is_ok());
+        assert_eq!(st.changes.len(), 1);
+        assert_eq!(st.diff_open, Some(0));
+        assert!(st.open);
+        assert_eq!(view.chapters[0].text, "texto original");
+        assert_eq!(doc.text, "texto original");
     }
 
     #[test]
     fn http_responde_initialize() {
-        let running = start(0).expect("servidor MCP");
+        let running = start(0, "testtoken").expect("servidor MCP");
         let addr = format!("127.0.0.1:{}", running.port);
         let body = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}"#;
         let request = format!(
-            "POST /mcp HTTP/1.1\r\nHost: {addr}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            "POST /mcp?token=testtoken HTTP/1.1\r\nHost: {addr}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
             body.len()
         );
 
@@ -1057,11 +1287,11 @@ mod tests {
 
     #[test]
     fn http_acepta_expect_continue() {
-        let running = start(0).expect("servidor MCP");
+        let running = start(0, "testtoken").expect("servidor MCP");
         let addr = format!("127.0.0.1:{}", running.port);
         let body = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}"#;
         let head = format!(
-            "POST /mcp HTTP/1.1\r\nHost: {addr}\r\nContent-Type: application/json\r\nExpect: 100-continue\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            "POST /mcp?token=testtoken HTTP/1.1\r\nHost: {addr}\r\nContent-Type: application/json\r\nExpect: 100-continue\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
             body.len()
         );
 
@@ -1076,6 +1306,26 @@ mod tests {
         let mut response = String::new();
         stream.read_to_string(&mut response).expect("leer");
         assert!(response.contains("HTTP/1.1 200 OK"), "{response}");
+        drop(running);
+    }
+
+    #[test]
+    fn http_rechaza_sin_token_y_no_expone_cors() {
+        let running = start(0, "testtoken").expect("servidor MCP");
+        let addr = format!("127.0.0.1:{}", running.port);
+        let body = r#"{"jsonrpc":"2.0","id":1,"method":"initialize"}"#;
+        let request = format!(
+            "POST /mcp HTTP/1.1\r\nHost: {addr}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+
+        let mut stream = TcpStream::connect(&addr).expect("conectar");
+        stream.write_all(request.as_bytes()).expect("enviar");
+        let mut response = String::new();
+        stream.read_to_string(&mut response).expect("leer");
+
+        assert!(response.contains("HTTP/1.1 401 Unauthorized"), "{response}");
+        assert!(!response.contains("Access-Control-Allow-Origin"), "{response}");
         drop(running);
     }
 }

@@ -463,10 +463,19 @@ pub fn show(ctx: &Context, view: &ViewSettings, doc: &Document, st: &mut AiState
     let mut go: Option<usize> = None;
     let center = st.diff_center;
 
-    egui::SidePanel::right("ai_diff_panel")
+    let screen = ctx.screen_rect();
+    let win_w = 760.0_f32.min((screen.width() - 80.0).max(420.0));
+    let win_h = 620.0_f32.min((screen.height() - 80.0).max(320.0));
+    let win_pos = screen.center() - vec2(win_w, win_h) / 2.0;
+    egui::Window::new("Cambios propuestos")
+        .id(egui::Id::new("ai_diff_window"))
         .resizable(true)
-        .default_width(720.0)
-        .width_range(380.0..=1500.0)
+        .collapsible(false)
+        .default_pos(win_pos)
+        .default_size(vec2(win_w, win_h))
+        .min_width(420.0)
+        .max_width((screen.width() - 40.0).max(420.0))
+        .max_height((screen.height() - 40.0).max(320.0))
         .frame(
             Frame::new()
                 .fill(color(theme.panel))
@@ -476,7 +485,7 @@ pub fn show(ctx: &Context, view: &ViewSettings, doc: &Document, st: &mut AiState
         .show(ctx, |ui| {
             ui.horizontal(|ui| {
                 ui.label(
-                    RichText::new(format!("Cambios propuestos · Modificación directa ({}/{total})", pos + 1))
+                    RichText::new(format!("Modificación directa ({}/{total})", pos + 1))
                         .strong()
                         .color(pal.text),
                 );
