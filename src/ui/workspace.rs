@@ -82,7 +82,7 @@ struct WorkspaceState {
     marquee: Option<Marquee>,
 }
 
-fn save_current_into_view(doc: &Document, view: &mut ViewSettings) {
+pub(crate) fn save_current_into_view(doc: &Document, view: &mut ViewSettings) {
     let Some(section) = view.active_section else {
         return;
     };
@@ -146,9 +146,11 @@ pub fn open_and_focus_tab(
     view.fit = view.pane_fit[pane];
     view.set_pane_tab(pane, Some(tab));
 
+    let mut opened = false;
     match section {
         WorkbenchSection::Story => {
             if let Some(item) = view.chapters.get(idx) {
+                opened = true;
                 view.active_section = Some(section);
                 view.active_index = Some(idx);
                 doc.text = item.text.clone();
@@ -163,6 +165,7 @@ pub fn open_and_focus_tab(
         WorkbenchSection::Resources => {}
         _ => {
             if let Some(item) = view.entry_ref(section, idx) {
+                opened = true;
                 let text = item.text.clone();
                 let title = item.title.clone();
                 let format = item.format.clone();
@@ -175,6 +178,16 @@ pub fn open_and_focus_tab(
                 doc.format.header = title;
                 view.has_pages = true;
             }
+        }
+    }
+
+    // Normaliza las líneas vacías al abrir, si el ajuste está activo. Se marca
+    // el documento como modificado para que el cambio llegue a disco.
+    if opened && view.collapse_blank_lines && doc.text.contains("\n\n") {
+        let (clean, _) = crate::ui::editor::collapse_blank_lines(&doc.text);
+        if clean != doc.text {
+            doc.text = clean;
+            doc.dirty = true;
         }
     }
 }
