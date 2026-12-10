@@ -13,7 +13,9 @@ use std::sync::Arc;
 
 use super::layout::{self, PAGE_GAP};
 use crate::{
-    document::{heading_level, heading_scale, split_marker, Document, PAGE_BREAK},
+    document::{
+        heading_level, heading_size, split_marker, Document, PAGE_BREAK, TEXT_SIZE,
+    },
     i18n::Language,
     settings::{PageFormat, ViewMode, ViewSettings},
     theme::color,
@@ -62,7 +64,10 @@ thread_local! {
 pub fn show(ctx: &egui::Context, doc: &mut Document, view: &mut ViewSettings) {
     let lang = view.language;
     let theme = view.theme;
-    let bg = color(theme.editor);
+    let bg = crate::theme::color_a(
+        theme.editor,
+        view.surface_alpha(crate::settings::Surface::Editor),
+    );
 
     egui::CentralPanel::default()
         .frame(Frame::new().fill(bg).inner_margin(Margin::symmetric(20, 14)))
@@ -110,9 +115,13 @@ fn pages_grid(ui: &mut egui::Ui, doc: &mut Document, view: &mut ViewSettings) {
     let lang = view.language;
     let format = view.effective_format(&doc.format);
     let metrics = layout::Metrics::new(&format, 1.0);
-    let (paper, ink) = view.paper.colors();
-    let font = format.font_id(&view.font_names, format.font_size);
-    let bold = format.bold_font_id(&view.font_names, format.font_size);
+    let (sheet, ink) = view.paper_colors();
+    let paper = crate::theme::color_a(
+        [sheet.r(), sheet.g(), sheet.b()],
+        view.surface_alpha(crate::settings::Surface::Paper),
+    );
+    let font = format.font_id(&view.font_names, TEXT_SIZE);
+    let bold = format.bold_font_id(&view.font_names, TEXT_SIZE);
     let heading_family = bold.family.clone();
 
     let count = ensure_pages(ui, doc, &format, metrics, font, bold, ink);
@@ -378,7 +387,10 @@ fn preview_job(text: &str, font_sz: f32, ink: Color32, width: f32, heading_famil
         let info = md::prefix(rest);
         let base = match info.block {
             md::Block::Heading(l) => TextFormat {
-                font_id: FontId::new(font_sz * heading_scale(l), heading_family.clone()),
+                font_id: FontId::new(
+                    font_sz * (heading_size(l) / TEXT_SIZE),
+                    heading_family.clone(),
+                ),
                 ..body.clone()
             },
             _ => body.clone(),

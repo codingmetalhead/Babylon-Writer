@@ -348,7 +348,10 @@ pub fn show_icon_and_panel(
             let fill = if hovered {
                 color(theme.active)
             } else {
-                color(theme.card)
+                crate::theme::color_a(
+                    theme.card,
+                    view.surface_alpha(crate::settings::Surface::Cards),
+                )
             };
             ui.painter().rect_filled(rect, 8.0, fill);
             ui.painter().rect_stroke(

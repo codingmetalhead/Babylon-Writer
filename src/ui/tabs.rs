@@ -22,16 +22,18 @@ impl NovelEditor {
         let mut close_tab_pos: Option<usize> = None;
 
         let theme = self.view.theme;
+        let tab_bg = crate::theme::color_a(
+            theme.tab_bar,
+            self.view.chrome_alpha(),
+        );
         egui::TopBottomPanel::top("editor_tabs_bar")
             .exact_height(30.0)
             .frame(
                 Frame::new()
-                    .fill(color(theme.tab_bar))
+                    .fill(tab_bg)
                     .inner_margin(Margin::symmetric(6, 3)),
             )
             .show(ctx, |ui| {
-                ui.painter()
-                    .rect_filled(ui.max_rect(), 0.0, color(theme.tab_bar));
                 // Barra de scroll fina para la fila de pestañas.
                 ui.spacing_mut().scroll.bar_width = 4.0;
                 ui.spacing_mut().scroll.floating = true;

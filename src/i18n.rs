@@ -296,8 +296,12 @@ impl Language {
                 menu_paper_cream: "Crema",
                 menu_paper_dark: "Oscuro",
                 menu_preferences: "Preferencias",
-                // Preferencias
-                pref_title: "Preferencias",
+                // Ajustes
+                pref_title: "Ajustes",
+                pref_tab_appearance: "Apariencia",
+                pref_tab_interface: "Interfaz",
+                pref_tab_assistant: "Asistente",
+                pref_tab_updates: "Actualizaciones",
                 pref_themes: "Temas",
                 pref_custom_colors: "Colores personalizados",
                 pref_language: "Idioma / Language",
@@ -530,8 +534,12 @@ impl Language {
                 menu_paper_cream: "Cream",
                 menu_paper_dark: "Dark",
                 menu_preferences: "Preferences",
-                // Preferences
-                pref_title: "Preferences",
+                // Settings
+                pref_title: "Settings",
+                pref_tab_appearance: "Appearance",
+                pref_tab_interface: "Interface",
+                pref_tab_assistant: "Assistant",
+                pref_tab_updates: "Updates",
                 pref_themes: "Themes",
                 pref_custom_colors: "Custom Colors",
                 pref_language: "Language / Idioma",
@@ -764,8 +772,12 @@ impl Language {
                 menu_paper_cream: "Creme",
                 menu_paper_dark: "Escuro",
                 menu_preferences: "Preferências",
-                // Preferências
-                pref_title: "Preferências",
+                // Configurações
+                pref_title: "Configurações",
+                pref_tab_appearance: "Aparência",
+                pref_tab_interface: "Interface",
+                pref_tab_assistant: "Assistente",
+                pref_tab_updates: "Atualizações",
                 pref_themes: "Temas",
                 pref_custom_colors: "Cores personalizadas",
                 pref_language: "Idioma / Language",
@@ -1002,8 +1014,12 @@ pub struct Translations {
     pub menu_paper_cream: &'static str,
     pub menu_paper_dark: &'static str,
     pub menu_preferences: &'static str,
-    // Preferences
+    // Ajustes
     pub pref_title: &'static str,
+    pub pref_tab_appearance: &'static str,
+    pub pref_tab_interface: &'static str,
+    pub pref_tab_assistant: &'static str,
+    pub pref_tab_updates: &'static str,
     pub pref_themes: &'static str,
     pub pref_custom_colors: &'static str,
     pub pref_language: &'static str,

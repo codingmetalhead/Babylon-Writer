@@ -913,7 +913,7 @@ pub fn show(
         0.707
     };
     let size = Vec2::new(PAPER_H * aspect.clamp(0.4, 2.5), PAPER_H);
-    let pal = view.paper.colors();
+    let pal = view.paper_colors();
     let mut state = ctx
         .data(|d| d.get_temp::<BoardState>(state_id()))
         .unwrap_or_default();

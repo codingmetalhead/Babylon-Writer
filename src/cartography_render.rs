@@ -1166,6 +1166,17 @@ impl LandProbe {
             .iter()
             .all(|&(x, y)| self.depth(x, y) > margin)
     }
+
+    /// `true` si el punto cae en el mar (fuera de la costa).
+    pub fn is_water(&self, nx: f32, ny: f32) -> bool {
+        self.depth(nx, ny) <= 0.0
+    }
+
+    /// `true` si el punto está en el mar a al menos `min_frac` (fracción del
+    /// ancho del mapa) de la costa.
+    pub fn is_open_water(&self, nx: f32, ny: f32, min_frac: f32) -> bool {
+        self.depth(nx, ny) <= -(min_frac * self.0.ow as f32)
+    }
 }
 
 #[cfg(test)]
@@ -1270,6 +1281,20 @@ mod tests {
         let probe = LiveMap::new(&m).probe();
         assert!(probe.fits(0.5, 0.5, 0.01));
         assert!(!probe.fits(0.05, 0.05, 0.01));
+    }
+
+    #[test]
+    fn ship_probe_only_accepts_water() {
+        let mut m = blob();
+        for _ in 0..3 {
+            m.paint(0.5, 0.5, 0.25, 1.0, true);
+        }
+        let probe = LiveMap::new(&m).probe();
+        assert!(!probe.is_water(0.5, 0.5), "el centro es tierra");
+        assert!(probe.is_water(0.05, 0.05), "la esquina es mar");
+        // El barco exige además una franja de mar lejos de la costa.
+        assert!(probe.is_open_water(0.05, 0.05, 0.02));
+        assert!(!probe.is_open_water(0.5, 0.5, 0.02), "en tierra no vale");
     }
 
     /// Diferencia máxima por canal y cantidad de píxeles distintos.

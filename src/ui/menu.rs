@@ -2,7 +2,7 @@ use super::{Actions, Insert};
 use crate::{
     document::Document,
     i18n::Language,
-    settings::{Alignment, Paper, ViewMode, ViewSettings},
+    settings::{Paper, ViewMode, ViewSettings},
     theme::color,
 };
 use eframe::egui::{self, Button, Color32, Context, Frame, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2};
@@ -130,14 +130,13 @@ fn item(ui: &mut egui::Ui, text: &str, shortcut: &str) -> bool {
 }
 
 pub fn show(ctx: &Context, _doc: &Document, view: &mut ViewSettings, a: &mut Actions) {
-    let bg = color(view.theme.panel);
+    let bg = crate::theme::color_a(view.theme.panel, view.chrome_alpha());
     let lang = view.language;
     let tr = lang.tr();
 
     egui::TopBottomPanel::top("menu")
         .frame(Frame::new().fill(bg).inner_margin(6.0))
         .show(ctx, |ui| {
-            ui.painter().rect_filled(ui.max_rect(), 0.0, bg);
             ui.horizontal(|ui| {
                 egui::menu::bar(ui, |ui| {
                     ui.menu_button(tr.menu_file, |ui| {
@@ -147,13 +146,6 @@ pub fn show(ctx: &Context, _doc: &Document, view: &mut ViewSettings, a: &mut Act
                         a.save_as |= item(ui, tr.menu_save_as, "Ctrl+Shift+S");
                         ui.separator();
                         a.export |= item(ui, tr.menu_export, "Ctrl+M");
-                    });
-                    ui.menu_button(tr.menu_paragraph, |ui| {
-                        for (align, key) in Alignment::ALL.into_iter().zip(["L", "E", "R", "J"]) {
-                            if item(ui, lang.alignment_name(align), &format!("Ctrl+{key}")) {
-                                a.align = Some(align);
-                            }
-                        }
                     });
                     ui.menu_button(tr.menu_insert, |ui| {
                         for (insert, _default_name, key) in Insert::ALL {
@@ -204,9 +196,6 @@ pub fn show(ctx: &Context, _doc: &Document, view: &mut ViewSettings, a: &mut Act
                         ui.radio_value(&mut view.paper, Paper::Cream, tr.menu_paper_cream);
                         ui.radio_value(&mut view.paper, Paper::Dark, tr.menu_paper_dark);
                     });
-                    if ui.button(tr.menu_preferences).clicked() {
-                        view.show_preferences = true;
-                    }
                 });
 
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {

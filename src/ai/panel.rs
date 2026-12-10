@@ -66,7 +66,10 @@ pub fn show(ctx: &Context, view: &mut ViewSettings, doc: &mut Document) {
     let text_c = color(theme.text);
     let muted = color(theme.muted);
     let accent = color(theme.accent);
-    let card = color(theme.card);
+    let card = crate::theme::color_a(
+        theme.card,
+        view.surface_alpha(crate::settings::Surface::Cards),
+    );
     let red = Color32::from_rgb(230, 100, 100);
     let has_file = doc.path.is_some();
     let (sel_a, sel_b) = if has_file {
@@ -89,7 +92,7 @@ pub fn show(ctx: &Context, view: &mut ViewSettings, doc: &mut Document) {
         .exact_width(panel_width)
         .frame(
             Frame::new()
-                .fill(color(theme.panel))
+                .fill(crate::theme::color_a(theme.panel, view.chrome_alpha()))
                 .stroke(Stroke::new(1.0_f32, color(theme.border)))
                 .inner_margin(Margin::same(10)),
         )

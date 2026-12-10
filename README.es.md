@@ -1,4 +1,4 @@
-# Babylon
+![Babylon](source/babylon-banner.png)
 
 <p align="center">
   <a href="README.md">English</a> · <b>Español</b> · <a href="README.pt.md">Português</a>

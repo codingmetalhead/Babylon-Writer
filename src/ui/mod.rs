@@ -76,6 +76,7 @@ pub fn reset_click_outside_guard(ctx: &egui::Context, id: egui::Id) {
 }
 
 pub mod board;
+pub mod background;
 pub mod cartography;
 pub mod editor;
 pub mod find;

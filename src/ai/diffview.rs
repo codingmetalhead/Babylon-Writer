@@ -478,7 +478,10 @@ pub fn show(ctx: &Context, view: &ViewSettings, doc: &Document, st: &mut AiState
         .max_height((screen.height() - 40.0).max(320.0))
         .frame(
             Frame::new()
-                .fill(color(theme.panel))
+                .fill(crate::theme::color_a(
+                    theme.panel,
+                    view.surface_alpha(crate::settings::Surface::Cards),
+                ))
                 .stroke(Stroke::new(1.0_f32, color(theme.border)))
                 .inner_margin(Margin::same(10)),
         )

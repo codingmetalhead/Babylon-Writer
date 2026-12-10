@@ -370,14 +370,16 @@ pub fn show(
                 });
         });
     } else {
+        let panel_bg = crate::theme::color_a(
+            theme.panel,
+            view.surface_alpha(crate::settings::Surface::Panels),
+        );
         egui::SidePanel::left("workspace")
             .default_width(245.0)
             .min_width(185.0)
             .max_width(360.0)
-            .frame(Frame::new().fill(color(theme.panel)).inner_margin(8.0))
+            .frame(Frame::new().fill(panel_bg).inner_margin(8.0))
             .show(ctx, |ui| {
-                ui.painter()
-                    .rect_filled(ui.max_rect(), 0.0, color(theme.panel));
                 let total_w = ui.available_width();
                 let bar_w = (total_w - 48.0).max(40.0);
                 let (header, header_resp) =

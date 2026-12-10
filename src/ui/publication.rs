@@ -254,7 +254,10 @@ pub fn show(ctx: &Context, doc: &mut Document, view: &mut ViewSettings) {
         .min_width(240.0)
         .frame(
             Frame::new()
-                .fill(color(theme.panel))
+                .fill(crate::theme::color_a(
+                    theme.panel,
+                    view.surface_alpha(crate::settings::Surface::Panels),
+                ))
                 .inner_margin(Margin::symmetric(14, 12)),
         )
         .show(ctx, |ui| {
@@ -448,7 +451,10 @@ pub fn show(ctx: &Context, doc: &mut Document, view: &mut ViewSettings) {
     }
 
     // ----- Lienzo central -----
-    let bg = color(theme.tab_bar);
+    let bg = crate::theme::color_a(
+        theme.tab_bar,
+        view.surface_alpha(crate::settings::Surface::Editor),
+    );
     let accent = color(theme.accent);
     egui::CentralPanel::default()
         .frame(Frame::new().fill(bg).inner_margin(Margin::symmetric(18, 12)))

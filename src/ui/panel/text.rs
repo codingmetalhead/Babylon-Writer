@@ -26,9 +26,6 @@ pub(super) fn text_section(
         });
     changed |= before != f.font;
     changed |= ui
-        .add(Slider::new(&mut f.font_size, 8.0..=72.0).text(tr.text_size))
-        .changed();
-    changed |= ui
         .add(
             Slider::new(&mut f.line_spacing, 0.9..=4.0)
                 .fixed_decimals(2)

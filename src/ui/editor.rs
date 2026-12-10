@@ -3,9 +3,11 @@ use super::{
     Insert,
 };
 use crate::{
-    document::{parse_resource_line, split_marker, Document, Inline, PAGE_BREAK},
+    document::{
+        parse_resource_line, split_marker, Document, Inline, PAGE_BREAK, PAGE_DESC_SIZE,
+        PAGE_TITLE_SIZE, TEXT_SIZE,
+    },
     settings::{Alignment, ImagePlacement, StickyNote, ViewSettings, WorkbenchSection, PX_PER_MM},
-    theme::color,
 };
 use eframe::egui::{
     self,
@@ -656,6 +658,11 @@ pub fn insert(ctx: &Context, doc: &mut Document, what: Insert, pane: usize) {
     doc.text.replace_range(a..b, &new);
     doc.dirty = true;
     set_selection(ctx, start + cursor, start + cursor, pane);
+    if matches!(what, Insert::PageBreak) {
+        // El TextEdit no se entera de los cambios hechos por código, así que no
+        // desplaza la vista por su cuenta: pedimos bajar a la hoja nueva.
+        ctx.data_mut(|d| d.insert_temp(scroll_to_caret_id(pane), true));
+    }
 }
 
 /// Pone o quita un estilo (negrita, cursiva, subrayado, tachado) en la selección.
@@ -761,8 +768,12 @@ fn draw_page_chrome(
     show_subtitle: bool,
     show_footer: bool,
 ) {
-    let (paper, ink) = view.paper.colors();
-    painter.rect_filled(rect, 2.0, paper);
+    let (paper, ink) = view.paper_colors();
+    let sheet = crate::theme::color_a(
+        [paper.r(), paper.g(), paper.b()],
+        view.surface_alpha(crate::settings::Surface::Paper),
+    );
+    painter.rect_filled(rect, 2.0, sheet);
 
     let f = &doc.format;
 
@@ -780,13 +791,13 @@ fn draw_page_chrome(
         }
     }
 
-    let band_size = (f.font_size * 0.7 * view.zoom).max(9.0);
+    let band_size = (TEXT_SIZE * 0.7 * view.zoom).max(9.0);
     let band_font = f.font_id(&view.font_names, band_size);
     let title = doc.title();
 
     if f.drop_cap && page == 0 {
         if let Some(ch) = first_letter_char(&doc.text) {
-            let cap_size = (f.font_size * 2.8 * view.zoom).clamp(24.0, 140.0);
+            let cap_size = (TEXT_SIZE * 2.8 * view.zoom).clamp(24.0, 140.0);
             let cap_font = f.bold_font_id(&view.font_names, cap_size);
             let cap_pos = zones.canvas_rect.min + egui::vec2(2.0 * view.zoom, 0.0);
             painter.text(
@@ -1011,9 +1022,6 @@ fn hash_format(f: &crate::settings::PageFormat) -> u64 {
     f.margin_left.to_bits().hash(&mut h);
     f.margin_right.to_bits().hash(&mut h);
     f.font.hash(&mut h);
-    f.font_size.to_bits().hash(&mut h);
-    f.title_font_size.to_bits().hash(&mut h);
-    f.subtitle_font_size.to_bits().hash(&mut h);
     f.line_spacing.to_bits().hash(&mut h);
     f.letter_spacing.to_bits().hash(&mut h);
     f.paragraph_indent.to_bits().hash(&mut h);
@@ -1089,6 +1097,10 @@ fn page_stride_id(pane: usize) -> Id {
 
 fn page_nav_target_id(pane: usize) -> Id {
     Id::new(("editor_page_nav_target", pane))
+}
+
+fn scroll_to_caret_id(pane: usize) -> Id {
+    Id::new(("editor_scroll_to_caret", pane))
 }
 
 /// Colapsa dos o más saltos de línea (con espacios o tabulaciones entre ellos)
@@ -1218,8 +1230,6 @@ pub fn show_in(
         .unwrap_or_default();
 
     let pane_rect = ui.max_rect();
-    let workspace_bg = color(view.theme.editor);
-    ui.painter().rect_filled(ui.max_rect(), 0.0, workspace_bg);
     ui.set_clip_rect(ui.clip_rect().intersect(ui.max_rect()));
 
     if ui.ui_contains_pointer() {
@@ -1267,17 +1277,17 @@ pub fn show_in(
             let format = view.effective_format(&doc.format);
             let m = Metrics::new(&format, view.zoom);
             ctx.data_mut(|d| d.insert_temp(page_stride_id(pane), m.page_h + PAGE_GAP));
-            let (_, ink) = view.paper.colors();
-            let size = format.font_size * view.zoom;
+            let (_, ink) = view.paper_colors();
+            let size = TEXT_SIZE * view.zoom;
             let font = format.font_id(&view.font_names, size);
             let bold = format.bold_font_id(&view.font_names, size);
             let title_font = format.bold_font_id(
                 &view.font_names,
-                (format.title_font_size * view.zoom).max(10.0),
+                (PAGE_TITLE_SIZE * view.zoom).max(10.0),
             );
             let subtitle_font = format.font_id(
                 &view.font_names,
-                (format.subtitle_font_size * view.zoom).max(9.0),
+                (PAGE_DESC_SIZE * view.zoom).max(9.0),
             );
 
             let _ = handle_resource_line_deletion(&ctx, doc, pane);
@@ -1290,7 +1300,7 @@ pub fn show_in(
 
             let drop_cap_spec = if format.drop_cap {
                 first_letter_byte_range(&doc.text).map(|range| {
-                    let cap_size = (format.font_size * 2.8 * view.zoom).clamp(24.0, 140.0);
+                    let cap_size = (TEXT_SIZE * 2.8 * view.zoom).clamp(24.0, 140.0);
                     let cap_h = cap_size * 1.15;
                     let cap_w = (cap_size * 0.72).max(16.0);
                     let gap = 6.0 * view.zoom;
@@ -1403,7 +1413,6 @@ pub fn show_in(
                 content_h.max(panel_h),
             );
             let (area, background) = ui.allocate_exact_size(area_size, Sense::click());
-            ui.painter().rect_filled(area, 0.0, workspace_bg);
             let x = area.center().x - m.page_w / 2.0;
             let top_y = area.top() + y_offset;
 
@@ -1655,6 +1664,20 @@ pub fn show_in(
                         (te_out.galley_pos.y + rect.top(), rect.height())
                     });
                     let te_resp = te_out.response;
+                    if ctx
+                        .data_mut(|d| d.remove_temp::<bool>(scroll_to_caret_id(pane)))
+                        .is_some()
+                    {
+                        if let Some(range) = te_out.cursor_range {
+                            let start = range.sorted_cursors()[0];
+                            let r = te_out.galley.pos_from_cursor(&start);
+                            let rect = Rect::from_min_size(
+                                te_out.galley_pos + r.min.to_vec2(),
+                                r.size(),
+                            );
+                            ui.scroll_to_rect(rect.expand(12.0), Some(egui::Align::Center));
+                        }
+                    }
                     te_resp.context_menu(|ui| {
                         if notes_hovered(&ctx) {
                             return;
@@ -2030,6 +2053,22 @@ pub fn show_in(
                     scroll_out.content_size.y,
                 );
                 ctx.data_mut(|d| d.insert_temp(zoom_pending_scroll_id(pane), next_off));
+                // Guardar también el ancla con el zoom nuevo. Antes no se
+                // actualizaba y, al seguir viendo el zoom viejo, cada frame se
+                // volvía a imponer este scroll: la cámara quedaba pegada al
+                // caret y la rueda no movía la vista.
+                let relative_y = caret_content_y - next_off;
+                let visible = relative_y >= 0.0 && relative_y + caret_h <= viewport.height();
+                ctx.data_mut(|d| {
+                    d.insert_temp(
+                        zoom_anchor_id(pane),
+                        ZoomCaretAnchor {
+                            zoom_bits,
+                            relative_y,
+                            visible,
+                        },
+                    );
+                });
                 ctx.request_repaint();
             } else {
                 let relative_y = caret_screen_y - viewport.top();

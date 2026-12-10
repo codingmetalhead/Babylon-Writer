@@ -1,7 +1,6 @@
 use crate::{
     document::Document,
     settings::{SplitLayout, ViewSettings},
-    theme::color,
 };
 use eframe::egui::{self, Context, Frame, Slider};
 
@@ -46,8 +45,9 @@ pub fn show(ctx: &Context, doc: &mut Document, view: &mut ViewSettings, pages: u
     let target_pane = hovered_pane.unwrap_or(view.focused_pane).min(3);
     let mut pane_zoom_val = view.pane_zoom[target_pane];
 
+    let status_bg = crate::theme::color_a(view.theme.panel, view.chrome_alpha());
     egui::TopBottomPanel::bottom("status")
-        .frame(Frame::new().fill(color(view.theme.panel)).inner_margin(6.0))
+        .frame(Frame::new().fill(status_bg).inner_margin(6.0))
         .show(ctx, |ui| {
             egui::ScrollArea::horizontal()
                 .id_salt("status_bar_scroll")

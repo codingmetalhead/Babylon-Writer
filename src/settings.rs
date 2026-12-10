@@ -777,11 +777,14 @@ impl VAlign {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, PartialEq, Serialize, Deserialize, Default)]
 pub enum Paper {
     White,
+    #[default]
     Cream,
     Dark,
+    /// Colores elegidos en Ajustes (`paper_sheet` y `paper_ink`).
+    Custom,
 }
 
 impl Paper {
@@ -800,8 +803,22 @@ impl Paper {
                 Color32::from_rgb(30, 28, 30),
                 Color32::from_rgb(225, 220, 220),
             ),
+            Self::Custom => (
+                Color32::from_rgb(244, 236, 216),
+                Color32::from_rgb(50, 40, 30),
+            ),
         }
     }
+}
+
+/// Zonas de la app cuya transparencia se puede ajustar por separado.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Surface {
+    Chrome,
+    Panels,
+    Editor,
+    Cards,
+    Paper,
 }
 
 /// Posición de la imagen destacada dentro de la hoja. La cuadrícula del panel
@@ -925,11 +942,8 @@ pub struct PageFormat {
     pub margin_bottom: f32,
     pub margin_left: f32,
     pub margin_right: f32,
-    // Texto (canvas, título y descripción/subtítulo)
+    // Texto (canvas y títulos de página)
     pub font: Option<String>,
-    pub font_size: f32,
-    pub title_font_size: f32,
-    pub subtitle_font_size: f32,
     pub line_spacing: f32,
     pub letter_spacing: f32,
     pub paragraph_indent: f32, // mm, medida de la sangría de primera línea
@@ -964,9 +978,6 @@ impl Default for PageFormat {
             margin_left: 18.0,
             margin_right: 18.0,
             font: None,
-            font_size: 12.0,
-            title_font_size: 22.0,
-            subtitle_font_size: 16.0,
             line_spacing: 1.5,
             letter_spacing: 0.0,
             paragraph_indent: 8.0,
@@ -1012,8 +1023,8 @@ impl PageFormat {
         self.font_id(available, size)
     }
 
-    /// Evita márgenes que dejen la hoja sin espacio para escribir y asegura que
-    /// título y descripción sean mayores que `font_size` (con título >= descripción).
+    /// Evita márgenes que dejen la hoja sin espacio para escribir. Los
+    /// tamaños de letra son fijos y no se guardan en el formato.
     pub fn sanitize(&mut self) {
         self.width = self.width.clamp(60.0, 420.0);
         self.height = self.height.clamp(80.0, 600.0);
@@ -1023,15 +1034,6 @@ impl PageFormat {
         self.margin_right = self.margin_right.clamp(0.0, max_x);
         self.margin_top = self.margin_top.clamp(0.0, max_y);
         self.margin_bottom = self.margin_bottom.clamp(0.0, max_y);
-        self.font_size = self.font_size.clamp(8.0, 72.0);
-
-        let min_subtitle = (self.font_size + 1.0).clamp(9.0, 96.0);
-        self.subtitle_font_size = self.subtitle_font_size.clamp(min_subtitle, 96.0);
-
-        let min_title = (self.subtitle_font_size + 1.0)
-            .max(self.font_size + 2.0)
-            .clamp(10.0, 120.0);
-        self.title_font_size = self.title_font_size.clamp(min_title, 120.0);
 
         self.line_spacing = self.line_spacing.clamp(0.9, 4.0);
         self.paragraph_indent = self.paragraph_indent.clamp(0.0, 25.0);
@@ -1075,7 +1077,9 @@ pub struct ViewSettings {
     pub theme: Palette,
     /// Vista activa: espacio de trabajo o pizarra 3D.
     pub view_mode: ViewMode,
-    pub show_preferences: bool,
+    pub show_settings: bool,
+    /// Fondo personalizado (imagen o GIF) y opacidad de la interfaz.
+    pub background: crate::theme::Background,
     /// Hay cambios de color pendientes de guardar.
     pub theme_dirty: bool,
     /// Si es false, no se consulta GitHub por actualizaciones.
@@ -1087,6 +1091,10 @@ pub struct ViewSettings {
     /// Si es true, ajusta la hoja para ocupar casi todo el alto visible con margen.
     pub fit: bool,
     pub paper: Paper,
+    /// Color de hoja personalizado (con `Paper::Custom`).
+    pub paper_sheet: [u8; 3],
+    /// Color del texto sobre la hoja (con `Paper::Custom`).
+    pub paper_ink: [u8; 3],
     pub show_panel: bool,
     pub show_margins: bool,
     pub focus_mode: bool,
@@ -1176,14 +1184,17 @@ impl ViewSettings {
             language: initial_lang,
             theme: prefs.palette,
             view_mode: ViewMode::Workspace,
-            show_preferences: false,
+            show_settings: false,
+            background: prefs.background.clone(),
             theme_dirty: false,
             check_updates: prefs.check_updates,
             ignored_update: prefs.ignored_update,
             font_names,
             zoom: 1.0,
             fit: true,
-            paper: Paper::Cream,
+            paper: prefs.paper,
+            paper_sheet: prefs.paper_sheet,
+            paper_ink: prefs.paper_ink,
             show_panel: true,
             show_margins: false,
             focus_mode: false,
@@ -1800,6 +1811,47 @@ impl ViewSettings {
         }
     }
 
+    /// Alfa del relleno de cada zona. El fondo siempre queda detrás de todo;
+    /// este valor solo decide cuánto se transparenta la interfaz para dejarlo
+    /// ver. Sin fondo, todas las superficies quedan opacas como siempre.
+    pub fn surface_alpha(&self, surface: Surface) -> u8 {
+        if self.background.path.is_none() {
+            return 255;
+        }
+        let parts = &self.background.parts;
+        let visible = match surface {
+            Surface::Chrome => parts.chrome,
+            Surface::Panels => parts.panels,
+            Surface::Editor => parts.editor,
+            Surface::Cards => parts.cards,
+            Surface::Paper => parts.paper,
+        }
+        .min(100) as f32;
+        let min = match surface {
+            // La hoja no baja de 150 para que el texto siga leyéndose.
+            Surface::Paper => 150.0,
+            _ => 96.0,
+        };
+        (255.0 - visible * 1.45).clamp(min, 255.0).round() as u8
+    }
+
+    /// Alfa de la barra superior, menú, estado y pestañas.
+    pub fn chrome_alpha(&self) -> u8 {
+        self.surface_alpha(Surface::Chrome)
+    }
+
+    /// Colores de hoja y tinta según el estilo elegido.
+    pub fn paper_colors(&self) -> (Color32, Color32) {
+        if self.paper == Paper::Custom {
+            (
+                crate::theme::color(self.paper_sheet),
+                crate::theme::color(self.paper_ink),
+            )
+        } else {
+            self.paper.colors()
+        }
+    }
+
     pub fn save_preferences(&self) -> std::io::Result<()> {
         crate::theme::Preferences {
             language: self.language,
@@ -1809,6 +1861,10 @@ impl ViewSettings {
             show_fps: self.show_fps,
             frame_pace: self.frame_pace,
             collapse_blank_lines: self.collapse_blank_lines,
+            background: self.background.clone(),
+            paper: self.paper,
+            paper_sheet: self.paper_sheet,
+            paper_ink: self.paper_ink,
         }
         .save()
     }

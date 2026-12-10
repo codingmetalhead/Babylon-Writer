@@ -28,6 +28,9 @@ const PAPER_EDGE: Color32 = Color32::from_rgb(183, 148, 108);
 /// Tinta de los dibujos y textos: contorno oscuro, sin rellenos de color.
 const INK: Color32 = Color32::from_rgb(43, 33, 23);
 const INK_SOFT: Color32 = Color32::from_rgb(96, 76, 54);
+/// Distancia mínima (fracción del ancho del mapa) a la costa para poder
+/// colocar un barco: debe quedar mar adentro, no pegado a la orilla.
+const SHIP_OFFSHORE: f32 = 0.02;
 /// Borde de la tierra firme #785c44.
 #[allow(dead_code)]
 const COAST: Color32 = Color32::from_rgb(120, 92, 68);
@@ -204,8 +207,16 @@ pub fn show(ctx: &Context, view: &mut ViewSettings) -> bool {
     }
     let thumbs = thumbnails(ctx, &view.cartography);
 
+    let panel_bg = crate::theme::color_a(
+        theme.panel,
+        view.surface_alpha(crate::settings::Surface::Panels),
+    );
+    let chrome_bg = crate::theme::color_a(
+        theme.panel,
+        view.surface_alpha(crate::settings::Surface::Chrome),
+    );
     egui::TopBottomPanel::top("cartography_viewbar")
-        .frame(Frame::new().fill(color(theme.panel)).inner_margin(7.0))
+        .frame(Frame::new().fill(chrome_bg).inner_margin(7.0))
         .show(ctx, |ui| {
             view_bar(ui, &mut view.cartography, lang, theme);
         });
@@ -213,9 +224,8 @@ pub fn show(ctx: &Context, view: &mut ViewSettings) -> bool {
     egui::SidePanel::left("cartography_workbench")
         .resizable(false)
         .exact_width(216.0)
-        .frame(Frame::new().fill(color(theme.panel)).inner_margin(10.0))
+        .frame(Frame::new().fill(panel_bg).inner_margin(10.0))
         .show(ctx, |ui| {
-            ui.painter().rect_filled(ui.max_rect(), 0.0, color(theme.panel));
             changed |= workbench(ui, &mut view.cartography, lang, theme, &thumbs);
         });
 
@@ -232,11 +242,10 @@ pub fn show(ctx: &Context, view: &mut ViewSettings) -> bool {
             .exact_width(292.0)
             .frame(
                 Frame::new()
-                    .fill(color(theme.panel))
+                    .fill(panel_bg)
                     .inner_margin(12.0),
             )
             .show(ctx, |ui| {
-                ui.painter().rect_filled(ui.max_rect(), 0.0, color(theme.panel));
                 egui::ScrollArea::vertical()
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
@@ -490,6 +499,7 @@ fn workbench(
                     .size(10.5)
                     .color(text),
                 );
+                let mut deleted = false;
                 ui.horizontal(|ui| {
                     if ui
                         .add(egui::Button::new(RichText::new(t(lang, "Borrar", "Delete", "Apagar")).size(10.5).color(Color32::WHITE)).fill(Color32::from_rgb(158, 78, 58)))
@@ -497,12 +507,16 @@ fn workbench(
                     {
                         st.delete_map(i);
                         changed = true;
+                        deleted = true;
                     }
                     if ui.button(RichText::new(t(lang, "Cancelar", "Cancel", "Cancelar")).size(10.5)).clicked() {
                         st.confirm_delete = None;
                     }
                 });
-                if i >= st.maps.len() {
+                // La lista se acortó: un `continue`/bucle con el rango viejo
+                // terminaría indexando `st.maps[i]` fuera de rango. Se corta
+                // aquí y se vuelve a dibujar en el próximo frame.
+                if deleted {
                     break;
                 }
             } else if selected {
@@ -1026,6 +1040,20 @@ fn tools_panel(
                         .size(10.0)
                         .color(muted),
                     );
+                    if let Some(t0) = st.ship_blocked_at {
+                        if ui.input(|i| i.time) - t0 < 2.5 {
+                            ui.label(
+                                RichText::new(t(
+                                    lang,
+                                    "Los barcos solo se colocan en el mar.",
+                                    "Ships can only be placed at sea.",
+                                    "Os barcos só podem ser colocados no mar.",
+                                ))
+                                .size(10.0)
+                                .color(Color32::from_rgb(176, 72, 56)),
+                            );
+                        }
+                    }
                 }
                 StampMode::Scatter => {
                     ui.label(
@@ -1138,10 +1166,12 @@ fn tools_panel(
             if st.map.scroll.enabled {
                 ui.add_space(8.0);
                 ui.label(RichText::new(t(lang, "ROLLO DEL TÍTULO", "TITLE SCROLL", "ROLO DO TÍTULO")).size(10.0).strong().color(muted));
-                let resp = ui.add(
-                    egui::Slider::new(&mut st.map.scroll.scale, 0.4..=2.2)
-                        .text(t(lang, "Tamaño", "Size", "Tamanho")),
-                );
+                let resp = ui.push_id("scroll_size_select", |ui| {
+                    ui.add(
+                        egui::Slider::new(&mut st.map.scroll.scale, 0.4..=2.2)
+                            .text(t(lang, "Tamaño", "Size", "Tamanho")),
+                    )
+                }).inner;
                 changed |= resp.changed();
             }
         }
@@ -1362,12 +1392,21 @@ fn tools_panel(
         );
         let resp = ui.add(egui::TextEdit::singleline(&mut st.map.scroll.subtitle).desired_width(f32::INFINITY));
         changed |= resp.changed();
-        let resp = ui.add(
-            egui::Slider::new(&mut st.map.scroll.scale, 0.4..=2.2)
-                .text(t(lang, "Tamaño del rollo", "Scroll size", "Tamanho do rolo")),
-        );
-        changed |= resp.changed();
-    }
+        let resp = ui.push_id("scroll_size_options", |ui| {
+            ui.horizontal(|ui| {
+                let r = ui.add(
+                    egui::Slider::new(&mut st.map.scroll.scale, 0.4..=2.2)
+                        .text(t(lang, "Tamaño del rollo", "Scroll size", "Tamanho do rolo")),
+                );
+                let d = ui.add(
+                    egui::DragValue::new(&mut st.map.scroll.scale)
+                        .speed(0.01)
+                        .range(0.4..=2.2),
+                );
+                r.changed() || d.changed()
+            }).inner
+        }).inner;
+        changed |= resp;    }
 
     ui.add_space(10.0);
     ui.horizontal(|ui| {
@@ -1596,6 +1635,14 @@ fn canvas(ui: &mut Ui, st: &mut CartographyState, theme: Palette, lang: Language
             ((p.y - paper.top()) / paper.height()).clamp(0.0, 1.0),
         )
     };
+    let water_at = |nx: f32, ny: f32| {
+        cached
+            .live
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .probe()
+            .is_open_water(nx, ny, SHIP_OFFSHORE)
+    };
 
     if let Some(p) = pointer.filter(|p| paper.contains(*p)) {
         let (nx, ny) = to_map(p);
@@ -1688,15 +1735,22 @@ fn canvas(ui: &mut Ui, st: &mut CartographyState, theme: Palette, lang: Language
             let (nx, ny) = to_map(p);
             match st.tool {
                 CartoTool::Stamp if st.stamp_mode == StampMode::Click && st.stamp.is_ink() => {
-                    st.push_undo();
-                    let seed = st.next_seed();
-                    let before = st.map.stamps.len();
-                    st.map.place_ink(st.stamp, nx, ny, st.stamp_scale, seed);
-                    match st.map.stamps_rect(before) {
-                        Some(r) => st.bump_stamps(r),
-                        None => st.bump(),
+                    if st.stamp.ink_kind() == Some(InkKind::Ship) && !water_at(nx, ny) {
+                        // Un barco solo tiene sentido en el mar: en tierra no
+                        // se coloca y se avisa brevemente en el panel.
+                        st.ship_blocked_at = Some(ui.input(|i| i.time));
+                        ui.ctx().request_repaint();
+                    } else {
+                        st.push_undo();
+                        let seed = st.next_seed();
+                        let before = st.map.stamps.len();
+                        st.map.place_ink(st.stamp, nx, ny, st.stamp_scale, seed);
+                        match st.map.stamps_rect(before) {
+                            Some(r) => st.bump_stamps(r),
+                            None => st.bump(),
+                        }
+                        changed = true;
                     }
-                    changed = true;
                 }
                 CartoTool::Text => {
                     let text = st.label_text.trim().to_owned();
@@ -1744,8 +1798,25 @@ fn canvas(ui: &mut Ui, st: &mut CartographyState, theme: Palette, lang: Language
             }
             CartoTool::Stamp => {
                 let r = base * st.stamp_scale * 1.15;
-                painter.circle_stroke(p, r, Stroke::new(1.1_f32, INK.gamma_multiply(0.65)));
-                painter.circle_filled(p, 1.8, INK);
+                let (nx, ny) = to_map(p);
+                if st.stamp.ink_kind() == Some(InkKind::Ship) && !water_at(nx, ny) {
+                    // El barco no se puede poner en tierra: cursor rojo con X.
+                    let c = Color32::from_rgb(176, 72, 56);
+                    painter.circle_stroke(p, r, Stroke::new(1.4_f32, c));
+                    let d = r * 0.55;
+                    painter.line_segment([p + vec2(-d, -d), p + vec2(d, d)], Stroke::new(1.6_f32, c));
+                    painter.line_segment([p + vec2(d, -d), p + vec2(-d, d)], Stroke::new(1.6_f32, c));
+                    painter.text(
+                        p + vec2(0.0, -r - 8.0),
+                        Align2::CENTER_BOTTOM,
+                        t(lang, "Solo en el mar", "Sea only", "Só no mar"),
+                        FontId::proportional(11.0),
+                        c,
+                    );
+                } else {
+                    painter.circle_stroke(p, r, Stroke::new(1.1_f32, INK.gamma_multiply(0.65)));
+                    painter.circle_filled(p, 1.8, INK);
+                }
             }
             CartoTool::Text => {
                 let preview = st.label_text.trim();

@@ -13,6 +13,89 @@ pub fn color([r, g, b]: Rgb) -> Color32 {
     Color32::from_rgb(r, g, b)
 }
 
+/// Igual que [`color`] pero con alfa. Se usa en las superficies grandes para
+/// que el fondo personalizado se vea a través de la interfaz.
+pub fn color_a([r, g, b]: Rgb, alpha: u8) -> Color32 {
+    Color32::from_rgba_unmultiplied(r, g, b, alpha)
+}
+
+/// Ajuste de la imagen de fondo respecto de la ventana.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum BgFit {
+    /// Llena la ventana recortando lo que sobra.
+    #[default]
+    Cover,
+    /// Entra completa, con franjas si hace falta.
+    Contain,
+    /// Se estira a la ventana.
+    Stretch,
+}
+
+/// Cuánto se ve el fondo a través de cada zona de la app (0 = tapado,
+/// 100 = clarito). Se guarda con el fondo.
+#[derive(Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SurfaceOpacity {
+    /// Menú, barra superior, barra de estado y pestañas.
+    pub chrome: u8,
+    /// Riel izquierdo, panel FORMATO, asistente, notas y cartografía.
+    pub panels: u8,
+    /// Mesa de trabajo, Páginas y Previsualización.
+    pub editor: u8,
+    /// Tarjetas, menús flotantes y ventanas.
+    pub cards: u8,
+    /// Hoja de papel del documento.
+    pub paper: u8,
+}
+
+impl Default for SurfaceOpacity {
+    fn default() -> Self {
+        Self {
+            chrome: 18,
+            panels: 18,
+            editor: 16,
+            cards: 10,
+            paper: 0,
+        }
+    }
+}
+
+impl SurfaceOpacity {
+    /// Valor de una zona por índice (para la UI de Ajustes).
+    pub fn get_mut(&mut self, zone: usize) -> &mut u8 {
+        match zone {
+            0 => &mut self.chrome,
+            1 => &mut self.panels,
+            2 => &mut self.editor,
+            3 => &mut self.cards,
+            _ => &mut self.paper,
+        }
+    }
+}
+
+/// Fondo personalizado de toda la app: imagen, GIF o video animado.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Background {
+    /// Ruta del archivo elegido. `None` = sin fondo.
+    pub path: Option<String>,
+    pub fit: BgFit,
+    /// Transparencia por zona. El fondo siempre queda detrás de la interfaz.
+    pub parts: SurfaceOpacity,
+}
+
+impl Default for Background {
+    fn default() -> Self {
+        Self {
+            path: None,
+            fit: BgFit::Cover,
+            parts: SurfaceOpacity::default(),
+        }
+    }
+}
+
+
 #[derive(Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Palette {
@@ -227,6 +310,18 @@ pub struct Preferences {
     /// Colapsa las líneas vacías entre párrafos (activado por defecto).
     #[serde(default = "default_true")]
     pub collapse_blank_lines: bool,
+    /// Fondo personalizado de la app.
+    #[serde(default)]
+    pub background: Background,
+    /// Estilo de hoja elegido.
+    #[serde(default)]
+    pub paper: crate::settings::Paper,
+    /// Color de hoja personalizado (cuando `paper` es `Custom`).
+    #[serde(default = "default_paper_sheet")]
+    pub paper_sheet: [u8; 3],
+    /// Color del texto sobre la hoja (cuando `paper` es `Custom`).
+    #[serde(default = "default_paper_ink")]
+    pub paper_ink: [u8; 3],
 }
 
 impl Default for Preferences {
@@ -239,8 +334,20 @@ impl Default for Preferences {
             show_fps: false,
             frame_pace: FramePace::Vsync,
             collapse_blank_lines: true,
+            background: Background::default(),
+            paper: crate::settings::Paper::Cream,
+            paper_sheet: default_paper_sheet(),
+            paper_ink: default_paper_ink(),
         }
     }
+}
+
+fn default_paper_sheet() -> [u8; 3] {
+    [244, 236, 216]
+}
+
+fn default_paper_ink() -> [u8; 3] {
+    [50, 40, 30]
 }
 
 impl Preferences {
@@ -267,5 +374,49 @@ impl Preferences {
 
     pub fn save(&self) -> std::io::Result<()> {
         fs::write(Self::path(), serde_json::to_string_pretty(self)?)
+    }
+}
+
+/// Archivo de tema `.babylontheme`: paleta, hoja, tinta, fondo e idioma.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ThemeFile {
+    pub app: String,
+    pub version: u32,
+    #[serde(flatten)]
+    pub palette: Palette,
+    pub paper: crate::settings::Paper,
+    pub paper_sheet: [u8; 3],
+    pub paper_ink: [u8; 3],
+    pub background: Background,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub language: Option<Language>,
+}
+
+impl Default for ThemeFile {
+    fn default() -> Self {
+        Self {
+            app: "babylon".to_owned(),
+            version: 1,
+            palette: Palette::default(),
+            paper: crate::settings::Paper::Cream,
+            paper_sheet: default_paper_sheet(),
+            paper_ink: default_paper_ink(),
+            background: Background::default(),
+            language: None,
+        }
+    }
+}
+
+impl ThemeFile {
+    pub fn save_to(&self, path: &std::path::Path) -> std::io::Result<()> {
+        fs::write(path, serde_json::to_string_pretty(self)?)
+    }
+
+    pub fn load_from(path: &std::path::Path) -> std::io::Result<Self> {
+        let text = fs::read_to_string(path)?;
+        serde_json::from_str(&text).map_err(|e| {
+            std::io::Error::new(std::io::ErrorKind::InvalidData, e.to_string())
+        })
     }
 }

@@ -7,7 +7,7 @@
 
 use super::md;
 use crate::{
-    document::{heading_scale, parse_resource_line, split_marker, PAGE_BREAK},
+    document::{parse_resource_line, split_marker, PAGE_BREAK},
     settings::{Alignment, PageFormat, VAlign, PX_PER_MM},
 };
 use eframe::egui::{
@@ -612,7 +612,9 @@ pub fn layout(
         t
     };
     let heading_base = |level: u8| {
-        let size = font.size * heading_scale(level);
+        // El tamaño de cada título es fijo; solo lo escala el zoom de la vista.
+        let zoom = font.size / crate::document::TEXT_SIZE;
+        let size = crate::document::heading_size(level) * zoom;
         TextFormat {
             line_height: Some(size * f.line_spacing),
             extra_letter_spacing: f.letter_spacing * zoom,
@@ -1331,8 +1333,8 @@ mod tests {
             egui::CentralPanel::default().show(ctx, |ui| {
                 let f = PageFormat::default();
                 let m = Metrics::new(&f, 1.0);
-                let font = f.font_id(&[], f.font_size);
-                let bold = f.bold_font_id(&[], f.font_size);
+                let font = f.font_id(&[], crate::document::TEXT_SIZE);
+                let bold = f.bold_font_id(&[], crate::document::TEXT_SIZE);
                 let (g, _pages, _, _) = layout(
                     ui,
                     text,
@@ -1394,8 +1396,8 @@ mod tests {
             egui::CentralPanel::default().show(ctx, |ui| {
                 let f = PageFormat::default();
                 let m = Metrics::new(&f, 1.0);
-                let font = f.font_id(&[], f.font_size);
-                let bold = f.bold_font_id(&[], f.font_size);
+                let font = f.font_id(&[], crate::document::TEXT_SIZE);
+                let bold = f.bold_font_id(&[], crate::document::TEXT_SIZE);
                 let text = "palabra ".repeat(200);
                 let (g, _pages, _, _) = layout(
                     ui,

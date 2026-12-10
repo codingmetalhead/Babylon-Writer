@@ -1288,6 +1288,8 @@ pub struct CartographyState {
     pub renaming: Option<(usize, String)>,
     /// Pidiendo confirmación para borrar el mapa i.
     pub confirm_delete: Option<usize>,
+    /// Instante del último intento de poner un barco en tierra (aviso breve).
+    pub ship_blocked_at: Option<f64>,
 }
 
 impl Default for CartographyState {
@@ -1330,6 +1332,7 @@ impl Default for CartographyState {
             scroll_selected: false,
             renaming: None,
             confirm_delete: None,
+            ship_blocked_at: None,
         }
     }
 }

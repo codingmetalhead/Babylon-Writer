@@ -102,6 +102,7 @@ pub fn show(ctx: &Context, doc: &mut Document, view: &mut ViewSettings, pages: u
     }
     let theme = view.theme;
     let bg = color(theme.panel);
+    let format_bg = crate::theme::color_a(theme.panel, view.chrome_alpha());
     let tr = view.language.tr();
     let allow_float = crate::platform::FLOATING_PANELS;
 
@@ -152,9 +153,9 @@ pub fn show(ctx: &Context, doc: &mut Document, view: &mut ViewSettings, pages: u
     } else {
         egui::SidePanel::right("format")
             .default_width(270.0)
-            .frame(Frame::new().fill(bg).inner_margin(10.0))
+            .frame(Frame::new().fill(format_bg).inner_margin(10.0))
             .show(ctx, |ui| {
-                ui.painter().rect_filled(ui.max_rect(), 0.0, bg);
+                ui.painter().rect_filled(ui.max_rect(), 0.0, format_bg);
                 let total_w = ui.available_width();
                 let bar_w = (total_w - 48.0).max(40.0);
                 let (header, header_resp) =
@@ -397,7 +398,14 @@ fn resource_preview(ui: &mut egui::Ui, doc: &Document, view: &mut ViewSettings) 
     ui.add_space(4.0);
     let side = ui.available_width().clamp(72.0, 190.0);
     let (rect, _) = ui.allocate_exact_size(egui::vec2(side, side), Sense::hover());
-    ui.painter().rect_filled(rect, 6.0, color(theme.editor));
+    ui.painter().rect_filled(
+        rect,
+        6.0,
+        crate::theme::color_a(
+            theme.editor,
+            view.surface_alpha(crate::settings::Surface::Editor),
+        ),
+    );
     ui.painter().rect_stroke(
         rect,
         6.0,

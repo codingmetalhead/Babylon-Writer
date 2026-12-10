@@ -195,15 +195,23 @@ pub fn heading_level(line: &str) -> Option<u8> {
     }
 }
 
-/// Factor de tamaño respecto al cuerpo: `#` ≈ 1.8×, `##` ≈ 1.45×, `###` ≈ 1.2×.
-pub fn heading_scale(level: u8) -> f32 {
+/// Tamaño fijo del texto normal (no configurable).
+pub const TEXT_SIZE: f32 = 12.0;
+
+/// Tamaño fijo del título de página (la banda superior de la hoja).
+pub const PAGE_TITLE_SIZE: f32 = 22.0;
+
+/// Tamaño fijo de la descripción de página (la banda bajo el título).
+pub const PAGE_DESC_SIZE: f32 = 16.0;
+
+/// Tamaño fijo de cada nivel de título markdown: `#` = 20, `##` = 16,
+/// `###` = 14 y del cuarto nivel en adelante el del texto normal.
+pub fn heading_size(level: u8) -> f32 {
     match level {
-        1 => 1.8,
-        2 => 1.45,
-        3 => 1.2,
-        4 => 1.1,
-        5 => 1.05,
-        _ => 1.0,
+        1 => 20.0,
+        2 => 16.0,
+        3 => 14.0,
+        _ => TEXT_SIZE,
     }
 }
 
@@ -1202,9 +1210,10 @@ mod tests {
         assert_eq!(heading_level("texto"), None);
         assert_eq!(heading_level("#"), None);
         assert_eq!(heading_level("# "), Some(1));
-        assert_eq!(heading_scale(1), 1.8);
-        assert_eq!(heading_scale(2), 1.45);
-        assert_eq!(heading_scale(3), 1.2);
+        assert_eq!(heading_size(1), 20.0);
+        assert_eq!(heading_size(2), 16.0);
+        assert_eq!(heading_size(3), 14.0);
+        assert_eq!(heading_size(4), TEXT_SIZE);
         assert_eq!(heading_prefix_len(1), 2);
         assert_eq!(heading_prefix_len(3), 4);
     }

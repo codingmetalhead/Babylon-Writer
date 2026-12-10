@@ -777,13 +777,12 @@ impl NovelEditor {
     fn show_editor_panes(&mut self, ctx: &egui::Context) {
         self.view.sync_panes();
         ctx.data_mut(|d| d.insert_temp(egui::Id::new("focused_pane"), self.view.focused_pane));
-        let bg = crate::theme::color(self.view.theme.editor);
         let tr = self.view.language.tr();
         let mut focused_pages = self.pages;
         let mut hovered_pane: Option<usize> = None;
 
         egui::CentralPanel::default()
-            .frame(egui::Frame::new().fill(bg))
+            .frame(egui::Frame::new())
             .show(ctx, |ui| {
                 let rect = ui.max_rect();
                 let rects = ui::split_rects(self.view.split, rect, 5.0);
@@ -852,16 +851,23 @@ impl NovelEditor {
                         .map(|t| self.tab_title(t))
                         .unwrap_or_else(|| tr.start_recent_fallback.to_owned());
 
-                    ui.painter()
-                        .rect_filled(pane_rect, 5.0, crate::theme::color(theme.editor));
+                    let editor_alpha =
+                        self.view.surface_alpha(crate::settings::Surface::Editor);
+                    let chrome_alpha =
+                        self.view.surface_alpha(crate::settings::Surface::Chrome);
+                    ui.painter().rect_filled(
+                        pane_rect,
+                        5.0,
+                        crate::theme::color_a(theme.editor, editor_alpha),
+                    );
                     if !self.view.focus_mode {
                     ui.painter().rect_filled(
                         header,
                         5.0,
                         if focused {
-                            crate::theme::color(theme.active)
+                            crate::theme::color_a(theme.active, chrome_alpha)
                         } else {
-                            crate::theme::color(theme.tab_bar)
+                            crate::theme::color_a(theme.tab_bar, chrome_alpha)
                         },
                     );
 
@@ -1433,6 +1439,8 @@ impl eframe::App for NovelEditor {
         {
             self.view.view_mode = ViewMode::Workspace;
         }
+
+        crate::ui::background::show(ctx, &self.view);
 
         if !self.view.focus_mode {
             ui::toolbar::show(ctx, &mut self.view);

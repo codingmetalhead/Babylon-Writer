@@ -44,17 +44,24 @@ fn cartography_tip(lang: Language) -> &'static str {
     }
 }
 
+fn settings_tip(lang: Language) -> &'static str {
+    match lang {
+        Language::Spanish => "Ajustes",
+        Language::English => "Settings",
+        Language::Portuguese => "Configurações",
+    }
+}
+
 pub fn show(ctx: &Context, view: &mut ViewSettings) {
     let lang = view.language;
     let theme = view.theme;
-    let bg = color(theme.tab_bar);
+    let bg = crate::theme::color_a(theme.tab_bar, view.chrome_alpha());
 
     egui::SidePanel::left("view_toolbar")
         .exact_width(WIDTH)
         .resizable(false)
         .frame(Frame::new().fill(bg).inner_margin(Margin::symmetric(7, 10)))
         .show(ctx, |ui| {
-            ui.painter().rect_filled(ui.max_rect(), 0.0, bg);
             ui.spacing_mut().item_spacing.y = 8.0;
 
             ui.vertical_centered(|ui| {
@@ -66,7 +73,53 @@ pub fn show(ctx: &Context, view: &mut ViewSettings) {
                 #[cfg(all(feature = "ai-assistant", not(target_arch = "wasm32")))]
                 crate::ai::toolbar_button(ui, view);
             });
+
+            // La tuerca queda anclada abajo del todo, sobre el riel izquierdo.
+            ui.with_layout(egui::Layout::bottom_up(egui::Align::Center), |ui| {
+                settings_button(ui, view, settings_tip(lang));
+            });
         });
+}
+
+fn settings_button(ui: &mut egui::Ui, view: &mut ViewSettings, tip: &str) {
+    let theme = view.theme;
+    let (rect, resp) = ui.allocate_exact_size(Vec2::splat(BUTTON), Sense::click());
+    let hovered = resp.hovered();
+    if hovered {
+        ui.painter().rect_filled(rect, 8.0, color(theme.active));
+    }
+    let icon_color = if hovered {
+        color(theme.text)
+    } else {
+        color(theme.muted)
+    };
+    draw_gear_icon(ui.painter(), rect.center(), icon_color);
+    if hovered {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    if resp.on_hover_text(tip).clicked() {
+        view.show_settings = true;
+    }
+}
+
+/// Engranaje de ocho dientes con eje hueco.
+fn draw_gear_icon(painter: &egui::Painter, center: Pos2, icon_color: Color32) {
+    let r_out = 7.6_f32;
+    let r_in = 4.4_f32;
+    let stroke = Stroke::new(1.3_f32, icon_color);
+    for i in 0..8 {
+        let a = i as f32 * std::f32::consts::TAU / 8.0;
+        let (s, c) = a.sin_cos();
+        painter.line_segment(
+            [
+                Pos2::new(center.x + c * (r_out - 0.6), center.y + s * (r_out - 0.6)),
+                Pos2::new(center.x + c * (r_out + 2.1), center.y + s * (r_out + 2.1)),
+            ],
+            stroke,
+        );
+    }
+    painter.circle_stroke(center, r_out, stroke);
+    painter.circle_stroke(center, r_in, stroke);
 }
 
 fn view_button(ui: &mut egui::Ui, view: &mut ViewSettings, mode: ViewMode, tip: &str) {
